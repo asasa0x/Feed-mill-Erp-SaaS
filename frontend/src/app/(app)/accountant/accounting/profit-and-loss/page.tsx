@@ -1,0 +1,1 @@
+import { FinancialReportView } from "@/components/phase5/FinancialReportView"; export default function Page() { return <FinancialReportView fixedReport="profit-and-loss" title="Profit & Loss Statement" />; }
