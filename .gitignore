@@ -21,4 +21,5 @@ frontend/out/
 *.pem
 *.key
 tools/pglite-server/data/
+tools/pglite-server/.pgdata/
 *.log
