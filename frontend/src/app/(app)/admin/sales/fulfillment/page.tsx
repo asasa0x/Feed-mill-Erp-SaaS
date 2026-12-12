@@ -72,7 +72,7 @@ export default function SalesFulfillmentPage() {
           ],
         },
       });
-      notify("success", "Dispatch posted & stock deducted via Phase 2 inventory ledger.");
+      notify("success", "Dispatch posted and stock deducted from warehouse inventory.");
       setQty("");
       setVehicle("");
       await loadData();
@@ -91,7 +91,7 @@ export default function SalesFulfillmentPage() {
           Sales Fulfillment &amp; Dispatch
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Fulfill confirmed sales orders from authorized branch warehouses with strict negative-stock prevention.
+          Dispatch confirmed sales orders from branch warehouses and track delivery quantities.
         </p>
       </div>
 

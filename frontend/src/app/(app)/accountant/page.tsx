@@ -135,7 +135,7 @@ export default function AccountantDashboardPage() {
             Accountant Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Live Accounting, Finance, Cash/Bank & Branch Financial Overview for {data.organization.name}.
+            Financial summary, cash balances, and branch performance for {data.organization.name}.
           </p>
         </div>
         <StatusBadge active={data.organization.status === "active"} />
@@ -189,7 +189,7 @@ export default function AccountantDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
             <TrendingUp className="h-4 w-4 text-emerald-800" />
-            Current Month Profit & Loss Summary (Posted Ledger)
+            This Month&apos;s Profit &amp; Loss
           </h2>
           <Link href="/accountant/accounting/profit-and-loss" className="text-xs font-semibold text-emerald-700 hover:underline">
             Open Full P&L →
@@ -219,7 +219,7 @@ export default function AccountantDashboardPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
         <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-slate-900">
           <Factory className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-          Branch-Wise Financial Overview ({data.metrics.authorized_branch_count})
+          Financial Overview by Branch ({data.metrics.authorized_branch_count})
         </h2>
         {data.branch_financial_overview.length === 0 ? (
           <p className="rounded-lg border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">

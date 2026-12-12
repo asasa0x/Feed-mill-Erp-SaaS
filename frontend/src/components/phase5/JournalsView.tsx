@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { CheckCircle2, Download, FileSpreadsheet, Plus, RotateCcw, Send, XCircle } from "lucide-react";
+import { CheckCircle2, Download, Eye, FileSpreadsheet, Plus, RotateCcw, Send, Trash2, XCircle } from "lucide-react";
 import { API_BASE, ApiError, apiRequest, getStoredToken } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { GLAccount, JournalEntry } from "@/lib/accounting-types";
 import type { Branch } from "@/lib/types";
+import { ModalDialog } from "@/components/ModalDialog";
 
 interface LineDraft {
   account_id: string;
@@ -27,6 +28,7 @@ export function JournalsView({ mode = "all" }: { mode?: "all" | "approvals" }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [viewJournal, setViewJournal] = useState<JournalEntry | null>(null);
 
   const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
   const [branchId, setBranchId] = useState("");
@@ -157,8 +159,8 @@ export function JournalsView({ mode = "all" }: { mode?: "all" | "approvals" }) {
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {mode === "approvals"
-              ? "Review, approve, or reject pending double-entry journals before General Ledger posting."
-              : "Manual double-entry vouchers and system-posted ledger journals with strict debit/credit balance controls."}
+              ? "Review, approve, or reject pending journal entries before posting to the ledger."
+              : "Create manual journal entries and review automated ledger postings."}
           </p>
         </div>
         {mode === "all" && canCreate && (
@@ -226,7 +228,7 @@ export function JournalsView({ mode = "all" }: { mode?: "all" | "approvals" }) {
                   value={ln.description}
                   onChange={(e) => setLines((prev) => prev.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)))}
                   placeholder="Line memo"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-4"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-3"
                 />
                 <input
                   type="number"
@@ -246,6 +248,13 @@ export function JournalsView({ mode = "all" }: { mode?: "all" | "approvals" }) {
                   placeholder="Credit"
                   className="rounded-lg border border-slate-300 px-3 py-2 text-sm sm:col-span-2"
                 />
+                <div className="flex items-center justify-end sm:col-span-1">
+                  {lines.length > 2 && (
+                    <button type="button" onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))} aria-label="Remove line" className="rounded p-1.5 text-red-600 hover:bg-red-50">
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -331,6 +340,9 @@ export function JournalsView({ mode = "all" }: { mode?: "all" | "approvals" }) {
                             <RotateCcw className="h-3.5 w-3.5" /> Reverse
                           </button>
                         )}
+                        <button type="button" onClick={() => setViewJournal(j)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:underline">
+                          <Eye className="h-3.5 w-3.5" /> Lines
+                        </button>
                         <button type="button" onClick={() => void downloadPdf(j)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:underline">
                           <Download className="h-3.5 w-3.5" /> PDF
                         </button>
@@ -343,6 +355,34 @@ export function JournalsView({ mode = "all" }: { mode?: "all" | "approvals" }) {
           </div>
         )}
       </div>
+
+      <ModalDialog open={Boolean(viewJournal)} title={`Journal Entry — ${viewJournal?.journal_number || ""}`} onClose={() => setViewJournal(null)}>
+        {viewJournal && (
+          <div className="space-y-4 text-sm">
+            <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-700">
+              <p><strong>Date:</strong> {viewJournal.entry_date} · <strong>Status:</strong> {viewJournal.status.toUpperCase()} · <strong>Source:</strong> {viewJournal.source_type}</p>
+              <p className="mt-1"><strong>Description:</strong> {viewJournal.description}</p>
+              {viewJournal.rejected_reason && <p className="mt-1 text-red-700"><strong>Rejected Reason:</strong> {viewJournal.rejected_reason}</p>}
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead><tr className="border-b text-slate-500"><th className="py-2">Account</th><th className="py-2">Line Memo</th><th className="py-2 text-right">Debit</th><th className="py-2 text-right">Credit</th></tr></thead>
+              <tbody className="divide-y">
+                {(viewJournal.lines || []).map((ln) => (
+                  <tr key={ln.id}>
+                    <td className="py-2 font-medium">{ln.account_code} — {ln.account_name}</td>
+                    <td className="py-2 text-slate-600">{ln.description || "—"}</td>
+                    <td className="py-2 text-right font-mono">{Number(ln.debit_amount).toFixed(2)}</td>
+                    <td className="py-2 text-right font-mono">{Number(ln.credit_amount).toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="border-t pt-2 text-right font-mono text-xs font-bold">
+              Total Debit: {Number(viewJournal.total_debit).toFixed(2)} | Total Credit: {Number(viewJournal.total_credit).toFixed(2)}
+            </div>
+          </div>
+        )}
+      </ModalDialog>
     </div>
   );
 }

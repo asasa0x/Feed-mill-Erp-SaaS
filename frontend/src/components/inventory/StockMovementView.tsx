@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { CheckCircle2, Plus } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -12,6 +13,12 @@ import type {
   StockTransaction,
   Warehouse,
 } from "@/lib/inventory-types";
+import {
+  deriveBranchesFromWarehouses,
+  filterActiveWarehousesForBranch,
+  mergeWarehouses,
+  pickDefaultBranchId,
+} from "@/lib/warehouse-utils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useToast } from "@/components/ToastProvider";
 
@@ -22,7 +29,7 @@ interface StockMovementViewProps {
 }
 
 export function StockMovementView({ mode, title, subtitle }: StockMovementViewProps) {
-  const { hasPermission } = useAuth();
+  const { session, hasPermission } = useAuth();
   const { notify } = useToast();
   const canSubmit = hasPermission(
     mode === "stock_in" ? "inventory.stock_in" : "inventory.stock_out"
@@ -30,6 +37,7 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [warehousesLoading, setWarehousesLoading] = useState(false);
   const [products, setProducts] = useState<InventoryProduct[]>([]);
   const [transactions, setTransactions] = useState<StockTransaction[]>([]);
   const [availableBalance, setAvailableBalance] = useState<InventoryBalance | null>(null);
@@ -55,29 +63,145 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
 
   const apiPath = mode === "stock_in" ? "/api/v1/inventory/stock-in" : "/api/v1/inventory/stock-out";
 
+  const primaryBranchId =
+    session?.user?.branch_assignments?.find((a) => a.is_active && a.is_primary)?.branch_id ||
+    session?.user?.branch_assignments?.find((a) => a.is_active)?.branch_id ||
+    null;
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [bRes, wRes, pRes, tRes] = await Promise.all([
+      const [bResult, wResult, pResult, tResult] = await Promise.allSettled([
         apiRequest<{ branches: Branch[] }>("/api/v1/branches"),
         apiRequest<{ warehouses: Warehouse[] }>("/api/v1/inventory/warehouses?include_inactive=false"),
         apiRequest<{ products: InventoryProduct[] }>("/api/v1/inventory/products?include_inactive=false"),
         apiRequest<{ transactions: StockTransaction[] }>(apiPath),
       ]);
-      setBranches(bRes.branches.filter((b) => b.is_active));
-      setWarehouses(wRes.warehouses);
-      setProducts(pRes.products);
-      setTransactions(tRes.transactions);
-    } catch (err) {
-      notify("error", err instanceof ApiError ? err.message : "Failed to load inventory data.");
+
+      const loadedWarehouses =
+        wResult.status === "fulfilled"
+          ? wResult.value.warehouses.filter((w) => w.is_active !== false)
+          : [];
+      const activeBranches =
+        bResult.status === "fulfilled"
+          ? bResult.value.branches.filter((b) => b.is_active !== false)
+          : deriveBranchesFromWarehouses(loadedWarehouses);
+
+      setBranches(activeBranches);
+      setWarehouses(loadedWarehouses);
+
+      if (pResult.status === "fulfilled") {
+        setProducts(pResult.value.products);
+      }
+      if (tResult.status === "fulfilled") {
+        setTransactions(tResult.value.transactions);
+      }
+
+      if (wResult.status === "rejected") {
+        notify(
+          "error",
+          wResult.reason instanceof ApiError
+            ? wResult.reason.message
+            : "Failed to load warehouses."
+        );
+      } else if (pResult.status === "rejected" || tResult.status === "rejected") {
+        const err =
+          pResult.status === "rejected"
+            ? pResult.reason
+            : tResult.status === "rejected"
+              ? tResult.reason
+              : null;
+        notify("error", err instanceof ApiError ? err.message : "Failed to load inventory data.");
+      }
+
+      // Initialize default branch so active warehouses populate immediately
+      setForm((prev) => {
+        const prevValid =
+          prev.branch_id &&
+          activeBranches.some(
+            (b) =>
+              b.id === prev.branch_id ||
+              (b.code && b.code.toLowerCase() === prev.branch_id.toLowerCase())
+          );
+        const nextBranchId = prevValid
+          ? prev.branch_id
+          : pickDefaultBranchId(activeBranches, loadedWarehouses, primaryBranchId);
+        if (!nextBranchId) {
+          return { ...prev, branch_id: "", warehouse_id: "" };
+        }
+        const matchingWhs = filterActiveWarehousesForBranch(
+          loadedWarehouses,
+          nextBranchId,
+          activeBranches
+        );
+        const prevWhValid =
+          prev.warehouse_id && matchingWhs.some((w) => w.id === prev.warehouse_id);
+        return {
+          ...prev,
+          branch_id: nextBranchId,
+          warehouse_id: prevWhValid
+            ? prev.warehouse_id
+            : matchingWhs.length === 1
+              ? matchingWhs[0].id
+              : "",
+        };
+      });
     } finally {
       setLoading(false);
     }
-  }, [apiPath, notify]);
+  }, [apiPath, notify, primaryBranchId]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Fetch branch-scoped active warehouses whenever selected branch changes or initializes
+  useEffect(() => {
+    if (!form.branch_id) return;
+    let cancelled = false;
+    setWarehousesLoading(true);
+    (async () => {
+      try {
+        const selectedBranch = branches.find(
+          (b) =>
+            b.id === form.branch_id ||
+            (b.code && b.code.toLowerCase() === form.branch_id.toLowerCase())
+        );
+        const resolvedId = selectedBranch?.id || form.branch_id.trim();
+        const isUuid =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolvedId);
+        const params = new URLSearchParams({ include_inactive: "false" });
+        if (isUuid) {
+          params.set("branch_id", resolvedId);
+        } else {
+          params.set("branch_code", resolvedId);
+        }
+        const res = await apiRequest<{ warehouses: Warehouse[] }>(
+          `/api/v1/inventory/warehouses?${params.toString()}`
+        );
+        if (cancelled) return;
+        const activeBranchWhs = (res.warehouses || []).filter((w) => w.is_active !== false);
+        setWarehouses((prev) => mergeWarehouses(prev, activeBranchWhs));
+        setForm((prev) => {
+          if (prev.branch_id !== form.branch_id) return prev;
+          const stillValid =
+            prev.warehouse_id && activeBranchWhs.some((w) => w.id === prev.warehouse_id);
+          if (stillValid) return prev;
+          return {
+            ...prev,
+            warehouse_id: activeBranchWhs.length === 1 ? activeBranchWhs[0].id : "",
+          };
+        });
+      } catch {
+        // Keep cached client-filtered warehouses if branch-specific fetch fails
+      } finally {
+        if (!cancelled) setWarehousesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [form.branch_id, branches]);
 
   // Fetch live stock availability for selected warehouse + product (crucial for Stock Out)
   useEffect(() => {
@@ -97,7 +221,10 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
     })();
   }, [form.warehouse_id, form.product_id]);
 
-  const branchWarehouses = warehouses.filter((w) => w.branch_id === form.branch_id);
+  const branchWarehouses = useMemo(
+    () => filterActiveWarehousesForBranch(warehouses, form.branch_id, branches),
+    [warehouses, form.branch_id, branches]
+  );
   const selectedProduct = products.find((p) => p.id === form.product_id) || null;
   const activePackagings = (selectedProduct?.packagings || []).filter((pk) => pk.is_active);
   const selectedPkg =
@@ -198,9 +325,19 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
                 id="sm-branch"
                 required
                 value={form.branch_id}
-                onChange={(e) =>
-                  setForm({ ...form, branch_id: e.target.value, warehouse_id: "" })
-                }
+                onChange={(e) => {
+                  const nextBranchId = e.target.value;
+                  const matching = filterActiveWarehousesForBranch(
+                    warehouses,
+                    nextBranchId,
+                    branches
+                  );
+                  setForm({
+                    ...form,
+                    branch_id: nextBranchId,
+                    warehouse_id: matching.length === 1 ? matching[0].id : "",
+                  });
+                }}
                 className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3"
               >
                 <option value="">Select branch...</option>
@@ -218,17 +355,34 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
               <select
                 id="sm-wh"
                 required
+                disabled={!form.branch_id || (warehousesLoading && branchWarehouses.length === 0)}
                 value={form.warehouse_id}
                 onChange={(e) => setForm({ ...form, warehouse_id: e.target.value })}
-                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3"
+                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 disabled:bg-slate-50 disabled:text-slate-500"
               >
-                <option value="">Select warehouse...</option>
+                <option value="">
+                  {!form.branch_id
+                    ? "Select branch first..."
+                    : warehousesLoading && branchWarehouses.length === 0
+                      ? "Loading warehouses..."
+                      : branchWarehouses.length === 0
+                        ? "No active warehouses in this branch"
+                        : "Select warehouse..."}
+                </option>
                 {branchWarehouses.map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.name} ({w.code})
                   </option>
                 ))}
               </select>
+              {form.branch_id && !warehousesLoading && branchWarehouses.length === 0 && (
+                <p className="mt-1 text-xs text-amber-800">
+                  No warehouse added for this branch yet.{" "}
+                  <Link href="/admin/inventory/warehouses" className="font-semibold underline">
+                    Create Warehouse
+                  </Link>
+                </p>
+              )}
             </div>
             <div>
               <label htmlFor="sm-prod" className="mb-1 block text-sm font-medium text-slate-700">
@@ -393,7 +547,7 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-sm">
             <div>
               <span className="font-semibold text-emerald-950">
-                Authoritative KG Impact:{" "}
+                Net Quantity (KG):{" "}
               </span>
               <span className="font-mono font-bold text-emerald-900">
                 {mode === "stock_out" ? "-" : "+"}
@@ -515,7 +669,7 @@ export function StockMovementView({ mode, title, subtitle }: StockMovementViewPr
         }
         description={`Reference ${form.reference_number}: ${
           mode === "stock_out" ? "Issue" : "Receive"
-        } ${computedKg} KG of ${selectedProduct?.name || "selected product"}. Posted transactions are immutable.`}
+        } ${computedKg} KG of ${selectedProduct?.name || "selected product"}. Posted transactions cannot be edited once finalized.`}
         confirmLabel={form.status === "posted" ? "Post Transaction" : "Save Draft"}
         destructive={mode === "stock_out"}
         busy={submitting}

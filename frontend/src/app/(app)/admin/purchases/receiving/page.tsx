@@ -71,7 +71,7 @@ export default function PurchaseReceivingPage() {
           ],
         },
       });
-      notify("success", "Goods received & added to warehouse stock via Phase 2 inventory ledger.");
+      notify("success", "Goods received and added to warehouse inventory.");
       setQtyKg("");
       setRejectedKg("0");
       setInvoiceRef("");
@@ -91,7 +91,7 @@ export default function PurchaseReceivingPage() {
           Purchase Receiving (GRN)
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Receive partial or full supplier shipments into authorized branch warehouses and update Phase 2 stock balances automatically.
+          Receive partial or full supplier deliveries into branch warehouses and update stock balances automatically.
         </p>
       </div>
 

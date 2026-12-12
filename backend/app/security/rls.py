@@ -17,7 +17,7 @@ class RLSContext:
 
 
 def apply_rls_to_connection(connection) -> None:
-    """Apply PostgreSQL RLS role & session variables on the active transaction."""
+    """Apply PostgreSQL RLS role & session variables on the active transaction in minimal round-trips."""
     if not has_app_context() or not has_request_context():
         return
 
@@ -32,43 +32,46 @@ def apply_rls_to_connection(connection) -> None:
             connection.execute(text(f"SET LOCAL ROLE {safe_role}"))
 
     if bootstrap:
-        connection.execute(text("SET LOCAL app.system_bootstrap = 'true'"))
-        connection.execute(text("SET LOCAL app.is_platform_super_admin = 'false'"))
-        connection.execute(text("SET LOCAL app.current_organization_id = ''"))
-        connection.execute(text("SET LOCAL app.current_user_id = ''"))
-        connection.execute(text("SET LOCAL app.current_district_id = ''"))
-        connection.execute(text("SET LOCAL app.current_scope_level = 'organization'"))
-        return
-
-    connection.execute(text("SET LOCAL app.system_bootstrap = 'false'"))
-    if ctx is not None:
-        connection.execute(
-            text("SELECT set_config('app.is_platform_super_admin', :is_sa, true)"),
-            {"is_sa": "true" if ctx.is_platform_super_admin else "false"},
-        )
-        connection.execute(
-            text("SELECT set_config('app.current_organization_id', :org_id, true)"),
-            {"org_id": str(ctx.organization_id)},
-        )
-        connection.execute(
-            text("SELECT set_config('app.current_user_id', :user_id, true)"),
-            {"user_id": str(ctx.user_id)},
-        )
-        connection.execute(
-            text("SELECT set_config('app.current_scope_level', :scope, true)"),
-            {"scope": ctx.scope_level},
-        )
-        connection.execute(
-            text("SELECT set_config('app.current_district_id', :dist_id, true)"),
-            {"dist_id": str(ctx.district_id) if ctx.district_id else ""},
-        )
+        params = {
+            "bs": "true",
+            "sa": "false",
+            "org": "",
+            "uid": "",
+            "scope": "organization",
+            "dist": "",
+        }
+    elif ctx is not None:
+        params = {
+            "bs": "false",
+            "sa": "true" if ctx.is_platform_super_admin else "false",
+            "org": str(ctx.organization_id),
+            "uid": str(ctx.user_id),
+            "scope": ctx.scope_level,
+            "dist": str(ctx.district_id) if ctx.district_id else "",
+        }
     else:
         # Fail-closed when unauthenticated
-        connection.execute(text("SET LOCAL app.is_platform_super_admin = 'false'"))
-        connection.execute(text("SET LOCAL app.current_organization_id = ''"))
-        connection.execute(text("SET LOCAL app.current_user_id = ''"))
-        connection.execute(text("SET LOCAL app.current_district_id = ''"))
-        connection.execute(text("SET LOCAL app.current_scope_level = 'branch'"))
+        params = {
+            "bs": "false",
+            "sa": "false",
+            "org": "",
+            "uid": "",
+            "scope": "branch",
+            "dist": "",
+        }
+
+    connection.execute(
+        text(
+            "SELECT "
+            "set_config('app.system_bootstrap', :bs, true), "
+            "set_config('app.is_platform_super_admin', :sa, true), "
+            "set_config('app.current_organization_id', :org, true), "
+            "set_config('app.current_user_id', :uid, true), "
+            "set_config('app.current_scope_level', :scope, true), "
+            "set_config('app.current_district_id', :dist, true)"
+        ),
+        params,
+    )
 
 
 _RLS_HOOK_REGISTERED = False
@@ -86,15 +89,25 @@ def register_rls_session_hooks(db_session) -> None:
     _RLS_HOOK_REGISTERED = True
 
 
+def _session_in_transaction(db_session) -> bool:
+    sess = db_session() if callable(db_session) else db_session
+    return bool(sess.in_transaction())
+
+
 def activate_system_bootstrap(db_session) -> None:
     g.rls_bootstrap = True
     g.rls_context = None
+    was_in_tx = _session_in_transaction(db_session)
     conn = db_session.connection()
-    apply_rls_to_connection(conn)
+    # When starting a new transaction, after_begin already applied the updated RLS settings once.
+    if was_in_tx:
+        apply_rls_to_connection(conn)
 
 
 def activate_tenant_rls(db_session, ctx: RLSContext) -> None:
     g.rls_bootstrap = False
     g.rls_context = ctx
+    was_in_tx = _session_in_transaction(db_session)
     conn = db_session.connection()
-    apply_rls_to_connection(conn)
+    if was_in_tx:
+        apply_rls_to_connection(conn)

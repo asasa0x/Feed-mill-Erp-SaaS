@@ -84,7 +84,7 @@ export default function ProductionCostsPage() {
           Production Cost Details
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Review verified raw material cost snapshots (estimated vs actual) and log direct production expenses. Missing raw material costs are never invented.
+          Track estimated vs. actual material costs and log direct production expenses per batch.
         </p>
       </div>
 
@@ -112,7 +112,7 @@ export default function ProductionCostsPage() {
                 {costs.actual_material_cost ?? "Unverified"}
               </p>
               <p className="text-xs text-slate-500">
-                {costs.actual_material_cost_verified ? "Verified from issue WAC" : "Missing issue cost data"}
+                {costs.actual_material_cost_verified ? "Calculated from weighted average cost" : "Missing issue cost data"}
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">

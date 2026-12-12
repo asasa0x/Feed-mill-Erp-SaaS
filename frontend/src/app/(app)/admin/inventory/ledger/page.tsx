@@ -76,7 +76,7 @@ export default function StockLedgerPage() {
           Stock Ledger
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Immutable movement ledger with running KG balance, historical bag packaging snapshots, and responsible user audit trail.
+          Complete stock movement history with running balances, packaging details, and user activity.
         </p>
       </div>
 
@@ -100,7 +100,7 @@ export default function StockLedgerPage() {
           value={filters.branch_id}
           onChange={(e) => {
             setPage(1);
-            setFilters({ ...filters, branch_id: e.target.value });
+            setFilters({ ...filters, branch_id: e.target.value, warehouse_id: "" });
           }}
           className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm"
         >
@@ -121,7 +121,7 @@ export default function StockLedgerPage() {
           className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm"
         >
           <option value="">All Warehouses</option>
-          {warehouses.map((w) => (
+          {(filters.branch_id ? warehouses.filter((w) => w.branch_id === filters.branch_id) : warehouses).map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
             </option>
@@ -161,6 +161,12 @@ export default function StockLedgerPage() {
           <option value="adjustment_reversal">Adjustment Reversal</option>
           <option value="transfer_out">Transfer Out</option>
           <option value="transfer_in">Transfer In</option>
+          <option value="production_issue">Production Issue</option>
+          <option value="production_return">Production Return</option>
+          <option value="production_output">Production Output</option>
+          <option value="production_reversal">Production Reversal</option>
+          <option value="purchase_receipt">Purchase Receipt</option>
+          <option value="sales_dispatch">Sales Dispatch</option>
         </select>
         <input
           type="date"

@@ -9,7 +9,7 @@ from uuid import UUID
 from flask import Blueprint, Response, g, jsonify, request
 from sqlalchemy import false, func, select
 
-from app.api.helpers import api_error
+from app.api.helpers import api_error, parse_uuid
 from app.extensions import db
 from app.models.accounting import (
     CashBankAccount,
@@ -33,6 +33,7 @@ from app.models.entities import Branch
 from app.security.rbac import AuthContext, require_any_permission
 from app.services.accounting_service import ZERO, q4
 from app.services.finance_service import effective_invoice_status
+from app.services.inventory_service import InventoryError, ensure_branch_authorized
 from app.services.pdf_service import generate_order_pdf
 
 financial_reports_bp = Blueprint("financial_reports", __name__, url_prefix="/api/v1/finance/reports")
@@ -84,7 +85,18 @@ def _csv_response(filename: str, rows: list[dict]) -> Response:
 
 
 def _pdf_response(filename: str, title: str, subtitle: str, rows: list[dict], summary: dict | None = None) -> Response:
-    headers = list(rows[0].keys())[:6] if rows else ["Info"]
+    if rows:
+        all_keys = [k for k in rows[0].keys() if not k.endswith("_id") and k != "id"]
+        preferred = [
+            "account_code", "account_name", "opening_balance", "period_debit", "period_credit", "closing_balance",
+            "closing_debit", "closing_credit", "date", "journal_number", "invoice_number", "party", "supplier",
+            "customer", "branch_name", "status", "total_amount", "paid_amount", "balance_due", "debit", "credit",
+            "revenue", "cogs", "expenses", "net_profit",
+        ]
+        ordered = [k for k in preferred if k in all_keys] + [k for k in all_keys if k not in preferred]
+        headers = ordered[:6]
+    else:
+        headers = ["Info"]
     table_rows = (
         [[str(r.get(h, ""))[:18] for h in headers] for r in rows[:38]]
         if rows
@@ -225,13 +237,27 @@ def build_financial_report(ctx: AuthContext, report_type: str) -> tuple[dict | N
 
     d_from, d_to = _resolve_date_bounds(ctx)
     branch_str = request.args.get("branch_id")
-    branch_id = UUID(branch_str) if branch_str else None
+    branch_id = None
+    if branch_str:
+        branch_id = parse_uuid(branch_str)
+        if branch_id is None:
+            return None, api_error("INVALID_UUID", "Invalid branch_id.", 400)
+        try:
+            ensure_branch_authorized(ctx, branch_id)
+        except InventoryError as exc:
+            return None, api_error(exc.code, exc.message, exc.status_code)
     account_str = request.args.get("account_id")
-    account_id = UUID(account_str) if account_str else None
+    account_id = parse_uuid(account_str) if account_str else None
+    if account_str and account_id is None:
+        return None, api_error("INVALID_UUID", "Invalid account_id.", 400)
     supplier_str = request.args.get("supplier_id")
-    supplier_id = UUID(supplier_str) if supplier_str else None
+    supplier_id = parse_uuid(supplier_str) if supplier_str else None
+    if supplier_str and supplier_id is None:
+        return None, api_error("INVALID_UUID", "Invalid supplier_id.", 400)
     customer_str = request.args.get("customer_id")
-    customer_id = UUID(customer_str) if customer_str else None
+    customer_id = parse_uuid(customer_str) if customer_str else None
+    if customer_str and customer_id is None:
+        return None, api_error("INVALID_UUID", "Invalid customer_id.", 400)
     q = (request.args.get("q") or "").strip().lower()
 
     rows: list[dict] = []
@@ -527,7 +553,11 @@ def build_financial_report(ctx: AuthContext, report_type: str) -> tuple[dict | N
 
     elif report_type == "branch-financial-summary":
         b_stmt = select(Branch).where(Branch.organization_id == ctx.organization_id)
-        if ctx.scope_level == "branch":
+        if branch_id:
+            b_stmt = b_stmt.where(Branch.id == branch_id)
+        elif ctx.scope_level == "district" and ctx.district_id:
+            b_stmt = b_stmt.where(Branch.district_id == ctx.district_id)
+        elif ctx.scope_level == "branch":
             b_stmt = b_stmt.where(Branch.id.in_(ctx.branch_ids))
         branches = db.session.execute(b_stmt.order_by(Branch.name.asc())).scalars().all()
         for b in branches:

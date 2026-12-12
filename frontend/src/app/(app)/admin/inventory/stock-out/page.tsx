@@ -8,7 +8,7 @@ export default function StockOutPage() {
     <StockMovementView
       mode="stock_out"
       title="Stock Out (Issues)"
-      subtitle="Issue stock from authorized warehouses with backend transactional availability checks and negative-stock protection."
+      subtitle="Issue stock from warehouses with automatic availability checks."
     />
   );
 }

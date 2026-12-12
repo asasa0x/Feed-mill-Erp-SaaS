@@ -346,6 +346,18 @@ def get_supplier_detail(supplier_id: UUID):
     total_ordered_amount = q4(sum((q4(p.total_amount) for p in pos if p.status != "cancelled"), ZERO))
     total_received_kg = q4(sum((q4(r.total_received_kg) for r in receipts), ZERO))
 
+    from app.models.accounting import SupplierInvoice
+
+    ap_stmt = select(SupplierInvoice.balance_due).where(
+        SupplierInvoice.organization_id == ctx.organization_id,
+        SupplierInvoice.supplier_id == sup.id,
+        SupplierInvoice.status.in_(("unpaid", "partially_paid", "overdue")),
+    )
+    ap_clause = _scope_branch_clause(ctx, SupplierInvoice.branch_id)
+    if ap_clause is not None:
+        ap_stmt = ap_stmt.where(ap_clause)
+    outstanding_balance = q4(sum((q4(b) for b in db.session.execute(ap_stmt).scalars().all()), ZERO))
+
     return jsonify(
         {
             "supplier": sup.to_dict(order_count=len(pos)),
@@ -354,6 +366,7 @@ def get_supplier_detail(supplier_id: UUID):
                 "receipt_count": len(receipts),
                 "total_purchase_amount": str(total_ordered_amount),
                 "total_received_kg": str(total_received_kg),
+                "outstanding_balance": str(outstanding_balance),
             },
             "purchase_orders": _hydrate_pos(ctx, pos),
             "receipts": _hydrate_receipts(ctx, receipts),

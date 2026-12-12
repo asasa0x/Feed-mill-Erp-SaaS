@@ -20,6 +20,10 @@ frontend/out/
 !**/.env.example
 *.pem
 *.key
+*.dump
+*.sql.gz
+*.bak
 tools/pglite-server/data/
 tools/pglite-server/.pgdata/
+tools/.dev-logs/
 *.log

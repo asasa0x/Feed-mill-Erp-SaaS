@@ -66,10 +66,10 @@ def admin_dashboard_summary():
         else:
             branch_stmt = branch_stmt.where(Branch.id.is_(None))
 
-    branch_rows = db.session.execute(
-        branch_stmt.order_by(Branch.created_at.desc()).limit(10)
+    all_scoped_branches = db.session.execute(
+        branch_stmt.order_by(Branch.created_at.desc())
     ).all()
-    all_scoped_branches = db.session.execute(branch_stmt).all()
+    branch_rows = all_scoped_branches[:10]
     active_branches = sum(1 for b, _ in all_scoped_branches if b.is_active)
 
     # Scoped active users count

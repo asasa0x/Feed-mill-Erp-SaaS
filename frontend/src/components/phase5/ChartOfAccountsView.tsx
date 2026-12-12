@@ -67,7 +67,7 @@ export function ChartOfAccountsView() {
         { method: "POST" }
       );
       setNotice(
-        `Applied Feed Mill starter template: ${res.created_accounts} accounts and ${res.created_mappings} default GL mappings added.`
+        `Default Feed Mill Chart of Accounts loaded: ${res.created_accounts} accounts and ${res.created_mappings} account mappings added.`
       );
       await load();
     } catch (err) {
@@ -135,7 +135,7 @@ export function ChartOfAccountsView() {
               className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-100"
             >
               <Sparkles className="h-4 w-4" />
-              Apply Feed Mill Starter Template
+              Load Default Accounts
             </button>
             <button
               type="button"
@@ -283,7 +283,7 @@ export function ChartOfAccountsView() {
           <div className="p-8 text-center text-sm text-slate-500">Loading chart of accounts...</div>
         ) : accounts.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">
-            No GL accounts configured yet. Create custom accounts or apply the starter feed mill template above.
+            No accounts added yet. Create a custom account or click <strong>Load Default Accounts</strong> above to set up standard feed mill accounts.
           </div>
         ) : (
           <div className="erp-table-wrapper">

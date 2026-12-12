@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -25,11 +27,20 @@ BACKEND_DIR = REPO_ROOT / "backend"
 FRONTEND_DIR = REPO_ROOT / "frontend"
 
 
-def wait_http(url: str, timeout: float = 30.0) -> None:
+def find_free_port(preferred: int) -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        if s.connect_ex(("127.0.0.1", preferred)) != 0:
+            return preferred
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def wait_http(url: str, timeout: float = 40.0, req_timeout: float = 5.0) -> None:
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            with urllib.request.urlopen(url, timeout=2) as resp:
+            with urllib.request.urlopen(url, timeout=req_timeout) as resp:
                 if resp.status < 500:
                     return
         except Exception:
@@ -39,7 +50,12 @@ def wait_http(url: str, timeout: float = 30.0) -> None:
 
 def main() -> None:
     procs: list[subprocess.Popen] = []
-    pg_port = 54339
+    pg_port = find_free_port(54339)
+    be_port = find_free_port(5055)
+    fe_port = find_free_port(3055)
+    be_url = f"http://127.0.0.1:{be_port}"
+    fe_url = f"http://127.0.0.1:{fe_port}"
+    fe_dist_dir = FRONTEND_DIR / ".next-e2e"
     db_url = f"postgresql+psycopg2://postgres:postgres@127.0.0.1:{pg_port}/postgres"
 
     try:
@@ -79,12 +95,13 @@ def main() -> None:
         alembic_command.upgrade(alembic_cfg, "head")
         print("[PASS] Alembic upgrade head succeeded")
 
-        # 2. Start Flask Backend API on 127.0.0.1:5000 (single-threaded StaticPool friendly for PGlite)
+        # 2. Start isolated Flask Backend API (single-threaded StaticPool friendly for PGlite)
         be_env = os.environ.copy()
         be_env["DATABASE_URL"] = db_url
         be_env["FLASK_ENV"] = "testing"
         be_env["AUTH_PROVIDER"] = "local_jwt"
-        be_env["CORS_ALLOWED_ORIGINS"] = "http://localhost:3000,http://127.0.0.1:3000"
+        cors_origins = f"http://localhost:{fe_port},http://127.0.0.1:{fe_port}"
+        be_env["CORS_ALLOWED_ORIGINS"] = cors_origins
         be_code = "\n".join(
             [
                 "from sqlalchemy.pool import StaticPool",
@@ -93,9 +110,9 @@ def main() -> None:
                 "class LiveCfg(TestingConfig):",
                 f"    SQLALCHEMY_DATABASE_URI = {db_url!r}",
                 "    SQLALCHEMY_ENGINE_OPTIONS = {'poolclass': StaticPool}",
-                "    CORS_ALLOWED_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000']",
+                f"    CORS_ALLOWED_ORIGINS = ['http://localhost:{fe_port}', 'http://127.0.0.1:{fe_port}']",
                 "app = create_app(LiveCfg)",
-                "app.run(host='127.0.0.1', port=5000, threaded=False, use_reloader=False)",
+                f"app.run(host='127.0.0.1', port={be_port}, threaded=False, use_reloader=False)",
             ]
         )
         be_proc = subprocess.Popen(
@@ -106,27 +123,42 @@ def main() -> None:
             stderr=subprocess.DEVNULL,
         )
         procs.append(be_proc)
-        wait_http("http://127.0.0.1:5000/api/v1/health", timeout=20.0)
-        print("[PASS] Live Flask API started and /api/v1/health returned 200")
+        wait_http(f"{be_url}/api/v1/health", timeout=45.0)
+        print(f"[PASS] Live Flask API started on {be_url} and /api/v1/health returned 200")
 
-        # 3. Start Next.js production server on http://127.0.0.1:3000
+        # 3. Start isolated Next.js production server on free port
         fe_env = os.environ.copy()
+        if (fe_dist_dir / "BUILD_ID").exists():
+            fe_env["NEXT_DIST_DIR"] = ".next-e2e"
         fe_proc = subprocess.Popen(
-            ["npm.cmd", "run", "start"],
+            ["node", "node_modules/next/dist/bin/next", "start", "-H", "127.0.0.1", "-p", str(fe_port)],
             cwd=str(FRONTEND_DIR),
             env=fe_env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
         procs.append(fe_proc)
-        wait_http("http://127.0.0.1:3000/login", timeout=25.0)
-        print("[PASS] Live Next.js production server started on http://127.0.0.1:3000")
+        wait_http(f"{fe_url}/login", timeout=30.0)
+        print(f"[PASS] Live Next.js production server started on {fe_url}")
 
         # 4. Execute Playwright E2E + Responsive Checks
         console_errors: list[str] = []
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             context = browser.new_context(viewport={"width": 1280, "height": 800})
+            if be_port != 5000:
+                context.route(
+                    "http://127.0.0.1:5000/**",
+                    lambda route: route.continue_(
+                        url=route.request.url.replace("http://127.0.0.1:5000", be_url, 1)
+                    ),
+                )
+                context.route(
+                    "http://localhost:5000/**",
+                    lambda route: route.continue_(
+                        url=route.request.url.replace("http://localhost:5000", be_url, 1)
+                    ),
+                )
             page = context.new_page()
             page.on(
                 "console",
@@ -137,17 +169,63 @@ def main() -> None:
             page.on("pageerror", lambda err: console_errors.append(f"PAGEERROR: {err}"))
 
             # 4a. Protected route guard redirects unauthenticated user to /login
-            page.goto("http://127.0.0.1:3000/admin", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin", wait_until="networkidle")
             assert "/login" in page.url, f"Expected redirect to /login, got {page.url}"
             print("[PASS] Middleware redirected unauthenticated /admin -> /login")
 
             # 4b. Organization registration flow
-            page.goto("http://127.0.0.1:3000/register", wait_until="networkidle")
+            page.goto(f"{fe_url}/register", wait_until="networkidle")
+
+            # Strict validation: nothing may reach the API until every field is valid
+            reg_calls = []
+            page.on("request", lambda r: reg_calls.append(r.url) if r.url.endswith("/auth/register") else None)
+
+            # 1. Completely empty form
+            page.click("button[type='submit']")
+            for fid in ("org-name", "owner-name", "owner-phone", "owner-email", "owner-password", "owner-confirm-password"):
+                page.wait_for_selector(f"#{fid}-error")
+                assert page.get_attribute(f"#{fid}", "aria-invalid") == "true", f"#{fid} not flagged invalid"
+            assert page.is_disabled("button[type='submit']"), "Submit must be blocked while errors exist"
+
+            # 2. Only one required field missing (phone)
             page.fill("#org-name", "Indus Agro Feed Mills")
             page.fill("#owner-name", "Tariq Mahmood")
             page.fill("#owner-email", "tariq@indusagro.com")
             page.fill("#owner-password", "StrongPass123")
+            page.fill("#owner-confirm-password", "StrongPass123")
+            page.wait_for_selector("#owner-phone-error")
+            assert page.is_disabled("button[type='submit']")
+            for fid in ("org-name", "owner-name", "owner-email", "owner-password", "owner-confirm-password"):
+                assert page.query_selector(f"#{fid}-error") is None, f"stale error on #{fid}"
+
+            # 3. Invalid email
+            page.fill("#owner-email", "not-an-email")
+            page.wait_for_selector("#owner-email-error")
+            page.fill("#owner-email", "tariq@indusagro.com")
+            page.wait_for_selector("#owner-email-error", state="detached")
+
+            # 4. Invalid phone
+            page.fill("#owner-phone", "12345")
+            page.wait_for_selector("#owner-phone-error")
+
+            # 5. Weak password formats
+            for weak in ("short1", "onlyletters", "12345678"):
+                page.fill("#owner-password", weak)
+                page.fill("#owner-confirm-password", weak)
+                page.wait_for_selector("#owner-password-error")
+
+            # 6. Mismatched passwords
+            page.fill("#owner-password", "StrongPass123")
+            page.fill("#owner-confirm-password", "StrongPass124")
+            page.wait_for_selector("#owner-confirm-password-error")
+            assert not reg_calls, f"Invalid form reached the server: {reg_calls}"
+            print("[PASS] Registration validation: empty, missing, invalid email/phone/password, mismatch all blocked client-side")
+
+            # 8. Fully valid submission
+            page.fill("#owner-phone", "+92-300-1234567")
+            page.fill("#owner-confirm-password", "StrongPass123")
             page.click("button[type='submit']")
+            page.wait_for_selector("text=was created successfully")
             page.wait_for_url("**/admin", timeout=15000)
             page.wait_for_selector("h1:has-text('Admin Dashboard')")
             print("[PASS] Organization registration -> Admin Dashboard loaded")
@@ -197,7 +275,7 @@ def main() -> None:
                 ("/admin/organization", "Organization Settings"),
                 ("/profile", "Profile Settings"),
             ):
-                page.goto(f"http://127.0.0.1:3000{route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{route}", wait_until="networkidle")
                 page.wait_for_selector(f"h1:has-text('{heading}')")
             print("[PASS] Permissions, Organization Settings, and Profile screens verified")
 
@@ -205,7 +283,7 @@ def main() -> None:
             # PHASE 2 E2E INVENTORY WORKFLOWS
             # ================================================================
             # 4f-1. Create Raw Material & Finished Feed Categories
-            page.goto("http://127.0.0.1:3000/admin/inventory/categories", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/categories", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Product Categories')")
             page.click("button:has-text('New Category')")
             page.select_option("#cat-type", "raw_material")
@@ -223,7 +301,7 @@ def main() -> None:
             print("[PASS] Phase 2: Product categories created via UI")
 
             # 4f-2. Create Raw Material (Yellow Maize, 50 KG bag, reorder 600 KG)
-            page.goto("http://127.0.0.1:3000/admin/inventory/raw-materials", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/raw-materials", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Raw Materials')")
             page.click("button:has-text('Add Raw Material')")
             page.fill("#prod-name", "Yellow Maize")
@@ -236,7 +314,7 @@ def main() -> None:
             print("[PASS] Phase 2: Raw Material created with 50 KG bag packaging")
 
             # 4f-3. Create Finished Feed Product with 25/40/50 KG multi-bag packaging
-            page.goto("http://127.0.0.1:3000/admin/inventory/finished-products", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/finished-products", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Finished Feed Products')")
             page.click("button:has-text('Add Finished Product')")
             page.fill("#prod-name", "Broiler Starter")
@@ -248,7 +326,7 @@ def main() -> None:
             print("[PASS] Phase 2: Finished Feed Product created with 25/40/50 KG bag options")
 
             # 4f-4. Create Warehouses on Lahore Mill 1 and Multan Mill 2
-            page.goto("http://127.0.0.1:3000/admin/inventory/warehouses", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/warehouses", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Warehouse Management')")
             page.click("button:has-text('New Warehouse')")
             page.select_option("#wh-branch", label="Lahore Mill 1 (LHR01)")
@@ -268,7 +346,7 @@ def main() -> None:
             print("[PASS] Phase 2: Multi-branch warehouses created via UI")
 
             # 4f-5. Post Opening Stock (10 BAG x 50 KG = 500 KG)
-            page.goto("http://127.0.0.1:3000/admin/inventory/opening-stock", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/opening-stock", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Opening Stock Entry')")
             page.select_option("#op-branch", label="Lahore Mill 1")
             page.select_option("#op-wh", label="Lahore Raw Godown (WH-LHR-01)")
@@ -292,7 +370,7 @@ def main() -> None:
             print("[PASS] Phase 2: Opening Stock (10 x 50 KG = 500 KG) posted with live conversion")
 
             # 4f-6. Post Stock In (10 BAG x 50 KG = +500 KG -> 1000 KG total)
-            page.goto("http://127.0.0.1:3000/admin/inventory/stock-in", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/stock-in", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Stock In')")
             page.select_option("#sm-branch", label="Lahore Mill 1 (LHR01)")
             page.select_option("#sm-wh", label="Lahore Raw Godown (WH-LHR-01)")
@@ -309,7 +387,7 @@ def main() -> None:
 
             # 4f-7. Post Stock Out (12 BAG x 50 KG = -600 KG -> 400 KG left, triggers Low Stock Alert <= 600)
             #       + Verify over-issue negative stock guard (999 KG rejected)
-            page.goto("http://127.0.0.1:3000/admin/inventory/stock-out", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/stock-out", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Stock Out')")
             page.select_option("#sm-branch", label="Lahore Mill 1 (LHR01)")
             page.select_option("#sm-wh", label="Lahore Raw Godown (WH-LHR-01)")
@@ -333,28 +411,28 @@ def main() -> None:
             print("[PASS] Phase 2: Stock Out (-600 KG) posted & negative-stock over-issue blocked in UI")
 
             # 4f-8. Verify remaining Phase 2 screens: Dashboard, Units/Packaging, Adjustments, Transfers, Ledger, Reports, Alerts
-            page.goto("http://127.0.0.1:3000/admin/inventory", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Inventory Dashboard')")
             page.wait_for_selector("td:has-text('400 KG')")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/units-packaging", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/units-packaging", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Units & Packaging Configurations')")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/adjustments", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/adjustments", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Controlled Stock Adjustments')")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/transfers", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/transfers", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Branch-to-Branch Stock Transfers')")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/ledger", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/ledger", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Stock Ledger')")
             page.wait_for_selector("td:has-text('Yellow Maize')")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/reports", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/reports", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Inventory Reports')")
             page.wait_for_selector("text=Ledger Reconciled")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/alerts", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/alerts", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Low Stock Alerts')")
             page.wait_for_selector("td:has-text('Yellow Maize')")
             print("[PASS] Phase 2: All 14 Inventory screens verified (Dashboard, Ledger, Reconciled Reports & Low Stock Alert)")
@@ -363,7 +441,7 @@ def main() -> None:
             # PHASE 3 E2E PRODUCTION & MANUFACTURING WORKFLOWS
             # ================================================================
             # 4f-9. Create Active Feed Formula (Broiler Starter <- 100% Yellow Maize 200 KG)
-            page.goto("http://127.0.0.1:3000/admin/production/formulas", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/production/formulas", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Formula / BOM Management')")
             page.click("button:has-text('New Formula')")
             page.fill("#frm-name", "Broiler Starter E2E Formula")
@@ -375,7 +453,7 @@ def main() -> None:
             print("[PASS] Phase 3: Feed formula created and Formula Details & Version History verified")
 
             # 4f-10. Create & Approve Production Plan -> Launch Batch
-            page.goto("http://127.0.0.1:3000/admin/production/plans", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/production/plans", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Production Planning')")
             page.click("button:has-text('New Production Plan')")
             page.fill("#pl-qty", "200")
@@ -389,7 +467,7 @@ def main() -> None:
             print("[PASS] Phase 3: Production plan approved and batch launched via UI")
 
             # 4f-11. Issue 200 KG Yellow Maize to Batch via Material Issue screen
-            page.goto("http://127.0.0.1:3000/admin/production/material-issues", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/production/material-issues", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Material Issue to Production')")
             b_opts = page.locator("#mi-batch option")
             assert b_opts.count() >= 2, "Expected active batch option in Material Issue"
@@ -407,7 +485,7 @@ def main() -> None:
             print("[PASS] Phase 3: Raw material issued to production batch & deducted from Phase 2 stock")
 
             # 4f-12. Receive Finished Output (4 x 50 KG bags = 200 KG)
-            page.goto("http://127.0.0.1:3000/admin/production/outputs", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/production/outputs", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Production Output Receipt')")
             page.select_option("#po-batch", batch_val)
             page.fill("#po-qty", "4")
@@ -435,10 +513,10 @@ def main() -> None:
                 ("/admin/production/costs", "Production Cost Details"),
                 ("/admin/production/reports", "Production Reports"),
             ):
-                page.goto(f"http://127.0.0.1:3000{route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{route}", wait_until="networkidle")
                 page.wait_for_selector(f"h1:has-text('{heading}')")
             # Re-verify Phase 2 inventory reconciliation badge is STILL reconciled after Phase 3 production movements!
-            page.goto("http://127.0.0.1:3000/admin/inventory/reports", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/reports", wait_until="networkidle")
             page.wait_for_selector("text=Ledger Reconciled")
             print("[PASS] Phase 3: All 16 Production screens & post-production Inventory Ledger Reconciliation verified")
 
@@ -446,7 +524,7 @@ def main() -> None:
             # PHASE 4 E2E SALES, PURCHASES & ORDER MANAGEMENT WORKFLOWS
             # ================================================================
             # 4f-15. Register Supplier & verify Supplier Details
-            page.goto("http://127.0.0.1:3000/admin/purchases/suppliers", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/purchases/suppliers", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Supplier Management')")
             page.click("button:has-text('Add Supplier')")
             page.fill("#sup-name", "Punjab Grain Traders")
@@ -459,7 +537,7 @@ def main() -> None:
             print("[PASS] Phase 4: Supplier registered and Supplier Details verified")
 
             # 4f-16. Create & Approve Purchase Order -> Receive Goods into Lahore Raw Godown
-            page.goto("http://127.0.0.1:3000/admin/purchases/orders", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/purchases/orders", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Purchase Orders')")
             page.click("button:has-text('New Purchase Order')")
             page.fill("#po-qty", "300")
@@ -469,7 +547,7 @@ def main() -> None:
             page.click("button:has-text('Approve')")
             page.wait_for_selector("td:has-text('approved')")
 
-            page.goto("http://127.0.0.1:3000/admin/purchases/receiving", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/purchases/receiving", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Purchase Receiving')")
             po_val = page.locator("#grn-po option").nth(1).get_attribute("value")
             assert po_val
@@ -480,7 +558,7 @@ def main() -> None:
             print("[PASS] Phase 4: PO created, approved, and goods received (+300 KG) into Phase 2 inventory")
 
             # 4f-17. Register Customer & verify Customer Details
-            page.goto("http://127.0.0.1:3000/admin/sales/customers", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/sales/customers", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Customer Management')")
             page.click("button:has-text('Add Customer')")
             page.fill("#cust-name", "Al-Noor Poultry Farm")
@@ -492,7 +570,7 @@ def main() -> None:
             print("[PASS] Phase 4: Customer registered and Customer Details verified")
 
             # 4f-18. Create & Confirm Sales Order -> Dispatch 2 x 50 KG = 100 KG from Warehouse
-            page.goto("http://127.0.0.1:3000/admin/sales/orders", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/sales/orders", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Sales Orders')")
             page.click("button:has-text('New Sales Order')")
             page.fill("#so-qty", "2")
@@ -502,7 +580,7 @@ def main() -> None:
             page.click("button:has-text('Confirm')")
             page.wait_for_selector("td:has-text('confirmed')")
 
-            page.goto("http://127.0.0.1:3000/admin/sales/fulfillment", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/sales/fulfillment", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Sales Fulfillment')")
             so_val = page.locator("#dsp-so option").nth(1).get_attribute("value")
             assert so_val
@@ -521,10 +599,10 @@ def main() -> None:
                 ("/admin/sales/dispatches", "Dispatch History"),
                 ("/admin/sales/reports", "Sales Reports"),
             ):
-                page.goto(f"http://127.0.0.1:3000{route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{route}", wait_until="networkidle")
                 page.wait_for_selector(f"h1:has-text('{heading}')")
 
-            page.goto("http://127.0.0.1:3000/admin/inventory/reports", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/inventory/reports", wait_until="networkidle")
             page.wait_for_selector("text=Ledger Reconciled")
             print("[PASS] Phase 4: All 14 Admin Purchase & Sales screens + Ledger Reconciliation verified")
 
@@ -532,13 +610,13 @@ def main() -> None:
             # PHASE 5 E2E ACCOUNTING, FINANCE & PAYROLL WORKFLOWS
             # ================================================================
             # 4f-20. Apply Feed Mill COA Template & Verify Chart of Accounts
-            page.goto("http://127.0.0.1:3000/admin/accounting/chart-of-accounts", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/accounting/chart-of-accounts", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Chart of Accounts')")
-            page.click("button:has-text('Apply Feed Mill Starter Template')")
+            page.click("button:has-text('Load Default Accounts')")
             page.wait_for_selector("td:has-text('Cash in Hand')", timeout=10000)
 
             # 4f-21. Create & Post Manual Double-Entry Journal + Verify Trial Balance & General Ledger
-            page.goto("http://127.0.0.1:3000/admin/accounting/journals", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/accounting/journals", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Journal Entries')")
             page.click("button:has-text('New Manual Journal')")
             page.fill("input[placeholder='Journal narration']", "E2E Owner Capital Contribution")
@@ -555,6 +633,44 @@ def main() -> None:
             page.wait_for_selector("td:has-text('E2E Owner Capital Contribution')")
             page.click("button:has-text('Post')")
             page.wait_for_selector("span:has-text('posted')")
+
+            # 4f-21b. Business Cash/Bank + Customer Invoice -> Partial & Full Payments -> View Detail
+            page.goto(f"{fe_url}/admin/finance/cash-bank", wait_until="networkidle")
+            page.wait_for_selector("h1:has-text('Cash & Bank')")
+            page.click("button:has-text('New Cash/Bank Account')")
+            page.fill("input[placeholder='Code (e.g. BANK-01) *']", "BNK-E2E")
+            page.fill("input[placeholder='Account Name *']", "E2E Operating Bank")
+            gl_bank_opt = page.locator("form select >> nth=1 >> option:has-text('1020')").get_attribute("value")
+            assert gl_bank_opt
+            page.locator("form select").nth(1).select_option(gl_bank_opt)
+            page.click("form button[type='submit']:has-text('Save')")
+            page.wait_for_selector("text=E2E Operating Bank", timeout=10000)
+
+            page.goto(f"{fe_url}/admin/finance/customer-invoices", wait_until="networkidle")
+            page.wait_for_selector("h1:has-text('Customer Invoices')")
+            page.click("button:has-text('Create Customer Invoice')")
+            cust_opt = page.locator("form select >> nth=1 >> option:has-text('Al-Noor Poultry Farm')").get_attribute("value")
+            assert cust_opt
+            page.locator("form select").nth(1).select_option(cust_opt)
+            page.fill("input[placeholder='Feed Product / Description *']", "Broiler Starter 2x50KG")
+            page.fill("input[placeholder='Qty *']", "100")
+            page.fill("input[placeholder='Unit Price *']", "160")
+            page.click("button[type='submit']:has-text('Post Customer Invoice')")
+            page.wait_for_selector("td:has-text('16000.00')", timeout=10000)
+            page.click("button:has-text('View')")
+            page.wait_for_selector("dialog[open] >> text=Al-Noor Poultry Farm", timeout=10000)
+            page.click("dialog[open] button[aria-label='Close modal']")
+
+            page.goto(f"{fe_url}/admin/finance/receivables", wait_until="networkidle")
+            page.wait_for_selector("button:has-text('Collect')")
+            page.click("button:has-text('Collect')")
+            page.fill("input[placeholder='Amount Received *']", "6000")
+            page.click("button[type='submit']:has-text('Record Collection')")
+            page.wait_for_selector("span:has-text('partially paid')", timeout=10000)
+            page.click("button:has-text('Collect')")
+            page.click("button[type='submit']:has-text('Record Collection')")
+            page.wait_for_selector("span:has-text('paid')", timeout=10000)
+            print("[PASS] Phase 5/Audit: Customer Invoice Created, Viewed, Partially Paid & Fully Settled via UI")
 
             for route, heading in (
                 ("/admin/accounting/general-ledger", "General Ledger"),
@@ -575,26 +691,29 @@ def main() -> None:
                 ("/admin/finance/taxes", "Tax Management"),
                 ("/admin/finance/reports", "Financial Reports"),
             ):
-                page.goto(f"http://127.0.0.1:3000{route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{route}", wait_until="networkidle")
                 page.wait_for_selector(f"h1:has-text('{heading}')")
             print("[PASS] Phase 5: Accounting Core, Double-Entry Journals, Finance & all 18 Reports verified")
 
             # 4f-22. Payroll E2E: Register Employee -> Salary Structure -> Calculate/Approve/Post Run -> Payslips & Reports
-            page.goto("http://127.0.0.1:3000/admin/payroll/employees", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/payroll/employees", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Employee Management')")
             page.fill("input[placeholder='Full Name *']", "Tariq Mill Supervisor")
+            page.fill("input[placeholder='Department']", "Production")
+            page.fill("input[placeholder='Designation']", "Mill Supervisor")
             page.click("button[type='submit']:has-text('Register Employee')")
             page.wait_for_selector("td:has-text('Tariq Mill Supervisor')")
 
-            page.goto("http://127.0.0.1:3000/admin/payroll/salary-structures", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/payroll/salary-structures", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Salary Structures')")
             emp_opt = page.locator("select option:has-text('Tariq Mill Supervisor')").get_attribute("value")
             assert emp_opt
             page.locator("form").nth(1).locator("select").select_option(emp_opt)
+            page.fill("input[placeholder='Basic Salary *']", "45000")
             page.click("button[type='submit']:has-text('Save Structure')")
             page.wait_for_selector("td:has-text('Tariq Mill Supervisor')")
 
-            page.goto("http://127.0.0.1:3000/admin/payroll/processing", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/payroll/processing", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Payroll Processing')")
             page.click("button[type='submit']:has-text('Calculate Monthly Payroll')")
             page.wait_for_selector("td:has-text('45000.00')")
@@ -609,7 +728,7 @@ def main() -> None:
                 ("/admin/payroll/payslips", "Employee Payslips"),
                 ("/admin/payroll/reports", "Payroll Reports"),
             ):
-                page.goto(f"http://127.0.0.1:3000{route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{route}", wait_until="networkidle")
                 page.wait_for_selector(f"h1:has-text('{heading}')")
             print("[PASS] Phase 5: Payroll Employees, Salary Structures, Processing, GL Posting, Payslips & Reports verified")
 
@@ -617,20 +736,30 @@ def main() -> None:
             # PHASE 6 E2E SAAS SUBSCRIPTIONS, BILLING, PAYMENTS & SUPER ADMIN GUARD
             # ================================================================
             # 4f-23. Admin visits Billing Dashboard, switches plan to Professional, pays via Sandbox Checkout + Server Verify
-            page.goto("http://127.0.0.1:3000/admin/billing", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/billing", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Subscription & Billing Dashboard')")
-            page.wait_for_selector("text=SANDBOX")
 
-            page.goto("http://127.0.0.1:3000/admin/billing/plans", wait_until="networkidle")
+            # Verify persistent independent sidebar scroll when navigating between bottom modules
+            nav_sel = "aside nav[aria-label='Primary ERP navigation']"
+            page.evaluate(f"const el = document.querySelector(\"{nav_sel}\"); if (el) el.scrollTop = el.scrollHeight;")
+            scroll_before = page.evaluate(f"document.querySelector(\"{nav_sel}\")?.scrollTop || 0")
+            assert scroll_before > 100, f"Expected desktop sidebar to scroll independently, got scrollTop={scroll_before}"
+            page.click(f"{nav_sel} a[href='/admin/billing/plans']")
             page.wait_for_selector("h1:has-text('Subscription Plans & Feature Comparison')")
+            scroll_after = page.evaluate(f"document.querySelector(\"{nav_sel}\")?.scrollTop || 0")
+            assert abs(scroll_after - scroll_before) < 120 and scroll_after > 100, (
+                f"Sidebar scroll position reset after navigation: before={scroll_before}, after={scroll_after}"
+            )
+            print(f"[PASS] Persistent sidebar scroll verified (before={scroll_before}px -> after={scroll_after}px)")
+
             page.once("dialog", lambda d: d.accept())
             page.click("button:has-text('Switch to Professional')")
             page.wait_for_selector("text=to professional (monthly)", timeout=10000)
 
-            page.goto("http://127.0.0.1:3000/admin/billing/invoices", wait_until="networkidle")
+            page.goto(f"{fe_url}/admin/billing/invoices", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Subscription Invoices & Payment History')")
-            page.wait_for_selector("button:has-text('Pay (Sandbox Verify)')")
-            page.click("button:has-text('Pay (Sandbox Verify)')")
+            page.wait_for_selector("button:has-text('Pay Invoice')")
+            page.click("button:has-text('Pay Invoice')")
             page.wait_for_selector("td:has-text('paid')", timeout=10000)
             page.wait_for_selector("td:has-text('succeeded')", timeout=10000)
 
@@ -639,11 +768,11 @@ def main() -> None:
                 ("/admin/billing/usage", "Plan Usage & Resource Limits"),
                 ("/admin/billing/notifications", "Platform Notifications"),
             ):
-                page.goto(f"http://127.0.0.1:3000{route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{route}", wait_until="networkidle")
                 page.wait_for_selector(f"h1:has-text('{heading}')")
 
             # Non-super-admin Org Admin MUST be blocked/redirected away from /super-admin
-            page.goto("http://127.0.0.1:3000/super-admin", wait_until="networkidle")
+            page.goto(f"{fe_url}/super-admin", wait_until="networkidle")
             page.wait_for_selector("h1:has-text('Admin Dashboard')", timeout=10000)
             assert "/super-admin" not in page.url, f"Ordinary admin accessed /super-admin: {page.url}"
             print("[PASS] Phase 6: Subscription Plan Switch, Sandbox Payment Verify -> PAID, Usage, Notifications & Super Admin Guard verified")
@@ -665,7 +794,7 @@ def main() -> None:
                     "/admin/payroll/employees",
                     "/admin/billing/plans",
                 ):
-                    page.goto(f"http://127.0.0.1:3000{check_route}", wait_until="networkidle")
+                    page.goto(f"{fe_url}{check_route}", wait_until="networkidle")
                     overflow = page.evaluate(
                         "document.documentElement.scrollWidth - document.documentElement.clientWidth"
                     )
@@ -698,10 +827,10 @@ def main() -> None:
             # Accountant CAN view upgraded Accountant Dashboard KPIs, read-only Commercial, Phase 5 Reports & Phase 6 Billing!
             page.wait_for_selector("text=Total Receivables")
             page.wait_for_selector("text=Total Payables")
-            page.wait_for_selector("text=Current Month Profit & Loss Summary")
+            page.wait_for_selector("text=This Month's Profit & Loss")
 
             page.click("aside a[href='/accountant/commercial']")
-            page.wait_for_selector("h1:has-text('Accountant Commercial Review')")
+            page.wait_for_selector("h1:has-text('Purchases & Sales Overview')")
             page.wait_for_selector("td:has-text('Punjab Grain Traders')")
 
             page.click("aside a[href='/accountant/accounting/trial-balance']")
@@ -709,13 +838,13 @@ def main() -> None:
             page.wait_for_selector("text=Balanced")
 
             page.click("aside a[href='/accountant/billing']")
-            page.wait_for_selector("h1:has-text('SaaS Subscription & Billing (Read-Only)')")
+            page.wait_for_selector("h1:has-text('Subscription & Billing')")
             page.wait_for_selector("td:has-text('paid')")
-            assert page.locator("button:has-text('Pay (Sandbox Verify)')").count() == 0
+            assert page.locator("button:has-text('Pay Invoice')").count() == 0
 
             # Direct navigation to Admin/Inventory/Production/Purchases/Sales/Payroll/SuperAdmin must redirect -> /accountant
             for blocked_route in ("/admin/districts", "/admin/inventory", "/admin/production", "/admin/purchases/orders", "/admin/sales/orders", "/admin/payroll/salary-structures", "/admin/billing/plans", "/super-admin"):
-                page.goto(f"http://127.0.0.1:3000{blocked_route}", wait_until="networkidle")
+                page.goto(f"{fe_url}{blocked_route}", wait_until="networkidle")
                 page.wait_for_selector("h1:has-text('Accountant Dashboard')", timeout=10000)
                 assert "/accountant" in page.url, f"Expected redirect from {blocked_route} to /accountant, got {page.url}"
             print("[PASS] Accountant upgraded Dashboard, Trial Balance, Commercial Review, Read-Only Billing & strict Admin/SuperAdmin isolation verified")

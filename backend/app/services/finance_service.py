@@ -17,6 +17,7 @@ from app.models.accounting import (
     CustomerPayment,
     Expense,
     ExpenseCategory,
+    JournalEntry,
     SupplierCreditNote,
     SupplierInvoice,
     SupplierInvoiceItem,
@@ -40,6 +41,7 @@ from app.services.accounting_service import (
     get_mapped_account,
     next_doc_number,
     q4,
+    reverse_journal_entry,
 )
 from app.services.audit_service import record_audit_event
 from app.services.inventory_service import InventoryError, ensure_branch_authorized
@@ -128,6 +130,29 @@ def create_supplier_invoice(ctx: AuthContext, data: dict) -> SupplierInvoice:
         ).scalar_one_or_none()
         if rcpt is None or rcpt.branch_id != branch_id:
             raise AccountingError("INVALID_RECEIPT_REFERENCE", "Purchase receipt not found in this branch.", 400)
+        existing_rcpt_inv = db.session.execute(
+            select(SupplierInvoice).where(
+                SupplierInvoice.organization_id == ctx.organization_id,
+                SupplierInvoice.purchase_receipt_id == rcpt_id,
+                SupplierInvoice.status != "cancelled",
+            )
+        ).scalar_one_or_none()
+        if existing_rcpt_inv is not None:
+            if existing_rcpt_inv.status == "draft" and (existing_rcpt_inv.notes or "").startswith("Auto-generated from Purchase Receipt"):
+                db.session.execute(
+                    SupplierInvoiceItem.__table__.delete().where(
+                        SupplierInvoiceItem.organization_id == ctx.organization_id,
+                        SupplierInvoiceItem.supplier_invoice_id == existing_rcpt_inv.id,
+                    )
+                )
+                db.session.delete(existing_rcpt_inv)
+                db.session.flush()
+            else:
+                raise AccountingError(
+                    "DUPLICATE_RECEIPT_INVOICE",
+                    f"An active supplier invoice ({existing_rcpt_inv.invoice_number}) already exists for this purchase receipt.",
+                    409,
+                )
 
     inv_date: date = data["invoice_date"]
     due_date: date = data["due_date"]
@@ -364,6 +389,8 @@ def record_supplier_payment(ctx: AuthContext, data: dict) -> SupplierPayment:
         payment_number=next_doc_number("AP-PAY", SupplierPayment, SupplierPayment.payment_number, ctx.organization_id),
         payment_date=data["payment_date"],
         amount=amount,
+        is_advance=(inv is None),
+        unallocated_amount=amount if inv is None else ZERO,
         payment_method=data.get("payment_method", "bank_transfer"),
         reference_number=(data.get("reference_number") or "").strip() or None,
         cheque_number=(data.get("cheque_number") or "").strip() or None,
@@ -541,6 +568,29 @@ def create_customer_invoice(ctx: AuthContext, data: dict) -> CustomerInvoice:
         if so_id is not None and disp.sales_order_id != so_id:
             raise AccountingError("DISPATCH_SO_MISMATCH", "Sales dispatch does not belong to the specified sales order.", 400)
         so_id = disp.sales_order_id
+        existing_disp_inv = db.session.execute(
+            select(CustomerInvoice).where(
+                CustomerInvoice.organization_id == ctx.organization_id,
+                CustomerInvoice.sales_dispatch_id == disp_id,
+                CustomerInvoice.status != "cancelled",
+            )
+        ).scalar_one_or_none()
+        if existing_disp_inv is not None:
+            if existing_disp_inv.status == "draft" and (existing_disp_inv.notes or "").startswith("Auto-generated from Sales Dispatch"):
+                db.session.execute(
+                    CustomerInvoiceItem.__table__.delete().where(
+                        CustomerInvoiceItem.organization_id == ctx.organization_id,
+                        CustomerInvoiceItem.customer_invoice_id == existing_disp_inv.id,
+                    )
+                )
+                db.session.delete(existing_disp_inv)
+                db.session.flush()
+            else:
+                raise AccountingError(
+                    "DUPLICATE_DISPATCH_INVOICE",
+                    f"An active customer invoice ({existing_disp_inv.invoice_number}) already exists for this sales dispatch.",
+                    409,
+                )
 
     inv_date: date = data["invoice_date"]
     due_date: date = data["due_date"]
@@ -768,6 +818,8 @@ def record_customer_payment(ctx: AuthContext, data: dict) -> CustomerPayment:
         receipt_number=next_doc_number("AR-RCPT", CustomerPayment, CustomerPayment.receipt_number, ctx.organization_id),
         payment_date=data["payment_date"],
         amount=amount,
+        is_advance=(inv is None),
+        unallocated_amount=amount if inv is None else ZERO,
         payment_method=data.get("payment_method", "bank_transfer"),
         reference_number=(data.get("reference_number") or "").strip() or None,
         cheque_number=(data.get("cheque_number") or "").strip() or None,
@@ -1120,3 +1172,260 @@ def post_expense_to_gl(ctx: AuthContext, exp: Expense, cash_bank_account_id: UUI
         details={"expense_number": exp.expense_number, "total_amount": str(exp.total_amount)},
     )
     return exp
+
+
+# ============================================================================
+# 5. BUSINESS INVOICE DRAFT EDIT & CANCELLATION (AP & AR)
+# ============================================================================
+
+
+def update_draft_supplier_invoice(ctx: AuthContext, inv: SupplierInvoice, data: dict) -> SupplierInvoice:
+    _check_branch(ctx, inv.branch_id)
+    if inv.status != "draft":
+        raise AccountingError("INVOICE_NOT_EDITABLE", "Only draft supplier invoices can be edited.", 409)
+
+    new_inv_date = data.get("invoice_date") or inv.invoice_date
+    new_due_date = data.get("due_date") or inv.due_date
+    if new_due_date < new_inv_date:
+        raise AccountingError("INVALID_DUE_DATE", "Due date cannot be earlier than invoice date.", 400)
+
+    inv.invoice_date = new_inv_date
+    inv.due_date = new_due_date
+    if "supplier_bill_number" in data and data["supplier_bill_number"] is not None:
+        inv.supplier_bill_number = data["supplier_bill_number"].strip() or None
+    if "notes" in data and data["notes"] is not None:
+        inv.notes = data["notes"].strip() or None
+    if data.get("discount_amount") is not None:
+        inv.discount_amount = q4(data["discount_amount"])
+
+    if data.get("items"):
+        old_items = db.session.execute(
+            select(SupplierInvoiceItem).where(
+                SupplierInvoiceItem.organization_id == ctx.organization_id,
+                SupplierInvoiceItem.supplier_invoice_id == inv.id,
+            )
+        ).scalars().all()
+        for oi in old_items:
+            db.session.delete(oi)
+        db.session.flush()
+
+        subtotal = ZERO
+        tax_total = ZERO
+        for raw in data["items"]:
+            qty = q4(raw["quantity"])
+            up = q4(raw["unit_price"])
+            line_disc = q4(raw.get("discount_amount", ZERO))
+            line_base = q4(qty * up - line_disc)
+            if line_base < ZERO:
+                raise AccountingError("INVALID_LINE_DISCOUNT", "Line discount exceeds line gross amount.", 400)
+            tr = _resolve_tax_rate(ctx.organization_id, UUID(str(raw["tax_rate_id"])) if raw.get("tax_rate_id") else None)
+            rate_pct = q4(tr.rate_percent) if tr else ZERO
+            line_tax = q4(line_base * rate_pct / Decimal("100"))
+            line_total = q4(line_base + line_tax)
+            acc_id = UUID(str(raw["account_id"])) if raw.get("account_id") else None
+            if acc_id is not None:
+                ensure_account(ctx.organization_id, acc_id)
+            db.session.add(
+                SupplierInvoiceItem(
+                    organization_id=ctx.organization_id,
+                    branch_id=inv.branch_id,
+                    supplier_invoice_id=inv.id,
+                    product_id=UUID(str(raw["product_id"])) if raw.get("product_id") else None,
+                    account_id=acc_id,
+                    description=raw["description"].strip(),
+                    quantity=qty,
+                    unit=raw.get("unit", "KG"),
+                    unit_price=up,
+                    discount_amount=line_disc,
+                    tax_rate_id=tr.id if tr else None,
+                    tax_rate_snapshot=rate_pct,
+                    tax_amount=line_tax,
+                    line_total=line_total,
+                )
+            )
+            subtotal += line_base
+            tax_total += line_tax
+        inv.subtotal = q4(subtotal)
+        inv.tax_amount = q4(tax_total)
+
+    order_disc = q4(inv.discount_amount)
+    if order_disc > q4(inv.subtotal):
+        raise AccountingError("INVALID_DISCOUNT", "Invoice discount exceeds subtotal.", 400)
+    total = q4(q4(inv.subtotal) - order_disc + q4(inv.tax_amount))
+    if total <= ZERO:
+        raise AccountingError("INVALID_INVOICE_TOTAL", "Invoice total must be greater than zero.", 400)
+    inv.total_amount = total
+    inv.balance_due = total
+    db.session.flush()
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=inv.branch_id,
+        action="finance.supplier_invoice_updated",
+        resource_type="supplier_invoice",
+        resource_id=inv.id,
+        details={"invoice_number": inv.invoice_number, "total_amount": str(inv.total_amount)},
+    )
+    return inv
+
+
+def cancel_supplier_invoice(ctx: AuthContext, inv: SupplierInvoice, reason: str | None = None) -> SupplierInvoice:
+    _check_branch(ctx, inv.branch_id)
+    if inv.status == "cancelled":
+        raise AccountingError("ALREADY_CANCELLED", "Supplier invoice is already cancelled.", 409)
+    if q4(inv.paid_amount) > ZERO or inv.status in ("paid", "partially_paid"):
+        raise AccountingError(
+            "INVOICE_HAS_PAYMENTS",
+            "Cannot cancel a supplier invoice with recorded payments. Issue a credit note instead.",
+            409,
+        )
+    if inv.journal_entry_id is not None:
+        je = db.session.execute(
+            select(JournalEntry).where(
+                JournalEntry.id == inv.journal_entry_id,
+                JournalEntry.organization_id == ctx.organization_id,
+            )
+        ).scalar_one_or_none()
+        if je is not None and je.status == "posted":
+            reverse_journal_entry(ctx, je, reason=(reason or f"Cancelled supplier invoice {inv.invoice_number}"))
+
+    inv.status = "cancelled"
+    inv.balance_due = ZERO
+    if reason:
+        inv.notes = f"{inv.notes}\nCancelled: {reason}".strip() if inv.notes else f"Cancelled: {reason}"
+    db.session.flush()
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=inv.branch_id,
+        action="finance.supplier_invoice_cancelled",
+        resource_type="supplier_invoice",
+        resource_id=inv.id,
+        details={"invoice_number": inv.invoice_number, "reason": reason or ""},
+    )
+    return inv
+
+
+def update_draft_customer_invoice(ctx: AuthContext, inv: CustomerInvoice, data: dict) -> CustomerInvoice:
+    _check_branch(ctx, inv.branch_id)
+    if inv.status != "draft":
+        raise AccountingError("INVOICE_NOT_EDITABLE", "Only draft customer invoices can be edited.", 409)
+
+    new_inv_date = data.get("invoice_date") or inv.invoice_date
+    new_due_date = data.get("due_date") or inv.due_date
+    if new_due_date < new_inv_date:
+        raise AccountingError("INVALID_DUE_DATE", "Due date cannot be earlier than invoice date.", 400)
+
+    inv.invoice_date = new_inv_date
+    inv.due_date = new_due_date
+    if "notes" in data and data["notes"] is not None:
+        inv.notes = data["notes"].strip() or None
+    if data.get("discount_amount") is not None:
+        inv.discount_amount = q4(data["discount_amount"])
+
+    if data.get("items"):
+        old_items = db.session.execute(
+            select(CustomerInvoiceItem).where(
+                CustomerInvoiceItem.organization_id == ctx.organization_id,
+                CustomerInvoiceItem.customer_invoice_id == inv.id,
+            )
+        ).scalars().all()
+        for oi in old_items:
+            db.session.delete(oi)
+        db.session.flush()
+
+        subtotal = ZERO
+        tax_total = ZERO
+        for raw in data["items"]:
+            qty = q4(raw["quantity"])
+            up = q4(raw["unit_price"])
+            line_disc = q4(raw.get("discount_amount", ZERO))
+            line_base = q4(qty * up - line_disc)
+            if line_base < ZERO:
+                raise AccountingError("INVALID_LINE_DISCOUNT", "Line discount exceeds line gross amount.", 400)
+            tr = _resolve_tax_rate(ctx.organization_id, UUID(str(raw["tax_rate_id"])) if raw.get("tax_rate_id") else None)
+            rate_pct = q4(tr.rate_percent) if tr else ZERO
+            line_tax = q4(line_base * rate_pct / Decimal("100"))
+            line_total = q4(line_base + line_tax)
+            acc_id = UUID(str(raw["account_id"])) if raw.get("account_id") else None
+            if acc_id is not None:
+                ensure_account(ctx.organization_id, acc_id)
+            db.session.add(
+                CustomerInvoiceItem(
+                    organization_id=ctx.organization_id,
+                    branch_id=inv.branch_id,
+                    customer_invoice_id=inv.id,
+                    product_id=UUID(str(raw["product_id"])) if raw.get("product_id") else None,
+                    account_id=acc_id,
+                    description=raw["description"].strip(),
+                    quantity=qty,
+                    unit=raw.get("unit", "KG"),
+                    unit_price=up,
+                    discount_amount=line_disc,
+                    tax_rate_id=tr.id if tr else None,
+                    tax_rate_snapshot=rate_pct,
+                    tax_amount=line_tax,
+                    line_total=line_total,
+                )
+            )
+            subtotal += line_base
+            tax_total += line_tax
+        inv.subtotal = q4(subtotal)
+        inv.tax_amount = q4(tax_total)
+
+    order_disc = q4(inv.discount_amount)
+    if order_disc > q4(inv.subtotal):
+        raise AccountingError("INVALID_DISCOUNT", "Invoice discount exceeds subtotal.", 400)
+    total = q4(q4(inv.subtotal) - order_disc + q4(inv.tax_amount))
+    if total <= ZERO:
+        raise AccountingError("INVALID_INVOICE_TOTAL", "Invoice total must be greater than zero.", 400)
+    inv.total_amount = total
+    inv.balance_due = total
+    db.session.flush()
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=inv.branch_id,
+        action="finance.customer_invoice_updated",
+        resource_type="customer_invoice",
+        resource_id=inv.id,
+        details={"invoice_number": inv.invoice_number, "total_amount": str(inv.total_amount)},
+    )
+    return inv
+
+
+def cancel_customer_invoice(ctx: AuthContext, inv: CustomerInvoice, reason: str | None = None) -> CustomerInvoice:
+    _check_branch(ctx, inv.branch_id)
+    if inv.status == "cancelled":
+        raise AccountingError("ALREADY_CANCELLED", "Customer invoice is already cancelled.", 409)
+    if q4(inv.paid_amount) > ZERO or inv.status in ("paid", "partially_paid"):
+        raise AccountingError(
+            "INVOICE_HAS_PAYMENTS",
+            "Cannot cancel a customer invoice with recorded receipts. Issue a credit note instead.",
+            409,
+        )
+    if inv.journal_entry_id is not None:
+        je = db.session.execute(
+            select(JournalEntry).where(
+                JournalEntry.id == inv.journal_entry_id,
+                JournalEntry.organization_id == ctx.organization_id,
+            )
+        ).scalar_one_or_none()
+        if je is not None and je.status == "posted":
+            reverse_journal_entry(ctx, je, reason=(reason or f"Cancelled customer invoice {inv.invoice_number}"))
+
+    inv.status = "cancelled"
+    inv.balance_due = ZERO
+    if reason:
+        inv.notes = f"{inv.notes}\nCancelled: {reason}".strip() if inv.notes else f"Cancelled: {reason}"
+    db.session.flush()
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=inv.branch_id,
+        action="finance.customer_invoice_cancelled",
+        resource_type="customer_invoice",
+        resource_id=inv.id,
+        details={"invoice_number": inv.invoice_number, "reason": reason or ""},
+    )
+    return inv

@@ -1,15 +1,17 @@
 # Feed Mill ERP & Multi-Branch Inventory SaaS — Master Report (Phases 1–6)
 
-**Last Updated:** 2026-12-06  
-**Scope:** Phase 1 Foundation + Phase 2 Inventory Management + Phase 3 Production & Manufacturing + Phase 4 Sales, Purchases & Order Management + Phase 5 Accounting, Finance & Payroll + Phase 6 SaaS Subscriptions, Billing, Deployment & Production Readiness (Implementation & Independent Verification)  
-**Status:** Phases 1–6 Implemented and Verified Locally (External Cloud Credentials for Supabase, Render, Vercel, Redis, Live Payment Gateway & SMTP Pending Authorization)
+**Last Updated:** 2026-12-10
+**Scope:** Phase 1 Foundation + Phase 2 Inventory Management + Phase 3 Production & Manufacturing + Phase 4 Sales, Purchases & Order Management + Phase 5 Accounting, Finance & Payroll + Phase 6 SaaS Subscriptions, Billing, Deployment & Production Readiness + Local Stabilization & Professional UI/UX Cleanup & Sidebar Navigation Improvements
+**Status:** Phases 1–6, Local Stabilization & Professional UI/UX Cleanup + Persistent Sidebar Navigation Implemented and Verified Locally (External Cloud Credentials for Supabase, Render, Vercel, Redis, Live Payment Gateway & SMTP Pending Authorization)
 
-> **Part I (Sections 1–17):** Phase 1 Foundation  
-> **Part II (Sections 18–27):** Phase 2 — Complete Inventory Management System  
-> **Part III (Sections 28–34):** Phase 3 — Production & Manufacturing Management System  
-> **Part IV (Sections 35–44):** Phase 4 — Sales, Purchases & Order Management  
-> **Part V (Sections 45–54):** Phase 5 — Accounting, Finance & Payroll  
+> **Part I (Sections 1–17):** Phase 1 Foundation
+> **Part II (Sections 18–27):** Phase 2 — Complete Inventory Management System
+> **Part III (Sections 28–34):** Phase 3 — Production & Manufacturing Management System
+> **Part IV (Sections 35–44):** Phase 4 — Sales, Purchases & Order Management
+> **Part V (Sections 45–54):** Phase 5 — Accounting, Finance & Payroll
 > **Part VI (Sections 55–66):** Phase 6 — SaaS Subscriptions, Billing, Deployment & Final Production Readiness
+> **Part VII (Sections 67–76):** Full-Stack Audit, AP/AR Invoice Lifecycle, Security Hardening & E2E Stabilization
+> **Latest Updates (Bottom Sections):** `## Professional UI/UX Cleanup & Sidebar Navigation Improvements` (2026-12-08) · `## Final Registration Validation Verification` (2026-12-10) · `## Final VPS Compatibility & Zero-Redesign Readiness Audit` (2026-12-10) · `## Windows Server VPS Deployment Readiness Audit` (2026-12-10)
 
 ---
 
@@ -327,8 +329,8 @@ Before production cloud cutover (external infrastructure setup, outside local wo
 
 # PART II — PHASE 2: COMPLETE INVENTORY MANAGEMENT SYSTEM
 
-**Date:** 2026-12-04  
-**Scope:** Raw Materials, Finished Feed Products, KG ↔ Bag Packaging Conversion, Multi-Branch Warehouses, Opening Stock, Stock In/Out, Controlled Adjustments & Reversals, Branch-to-Branch Stock Transfers, Immutable Stock Ledger, Inventory Reports, Low Stock Alerts, RBAC & RLS Enforcement.  
+**Date:** 2026-12-04
+**Scope:** Raw Materials, Finished Feed Products, KG ↔ Bag Packaging Conversion, Multi-Branch Warehouses, Opening Stock, Stock In/Out, Controlled Adjustments & Reversals, Branch-to-Branch Stock Transfers, Immutable Stock Ledger, Inventory Reports, Low Stock Alerts, RBAC & RLS Enforcement.
 **Non-Scope Preserved:** No production/manufacturing formulas or full accounting/P&L transactions were added; all Phase 1 tables, routes, and security guarantees remain intact.
 
 ---
@@ -337,7 +339,7 @@ Before production cloud cutover (external infrastructure setup, outside local wo
 
 Phase 2 extends the PostgreSQL schema via 3 SQL migrations (`database/migrations/004_phase2_inventory_schema.sql`, `005_phase2_inventory_rls.sql`, `006_phase2_seed_inventory_permissions.sql`) wrapped in Alembic revision `20261204_0002` (`backend/migrations/versions/20261204_0002_phase2_inventory.py`, depending on `20261203_0001`).
 
-**Total database tables:** 23 (10 Phase 1 + 13 Phase 2).  
+**Total database tables:** 23 (10 Phase 1 + 13 Phase 2).
 All quantity columns use `NUMERIC(18, 4)` (exact decimal arithmetic; zero IEEE-754 float drift). Every tenant-owned table includes `organization_id`, UUID primary keys, `created_at` / `updated_at` triggers, and composite foreign keys (`(organization_id, id)` and `(organization_id, branch_id)`) that make cross-organization and cross-branch references structurally impossible at the database level.
 
 | # | Table | Scope | Key Relationships & Uniqueness Constraints |
@@ -524,8 +526,8 @@ All suites below were executed sequentially against real PostgreSQL (PGlite WASM
 
 # PART III — PHASE 3: PRODUCTION & MANUFACTURING MANAGEMENT SYSTEM
 
-**Date:** 2026-12-04  
-**Scope:** Feed Formulas / Bill of Materials (BOM) with Versioning & Snapshots, Production Planning & Live Raw Material Requirements, Production Batches, Controlled Material Issue / Consumption / Returns / Reversals integrated directly with Phase 2 Inventory, Finished Feed Output Receipt (Bags + Loose KG + Rejected), Wastage & Variance Tracking, Quality Control (QC) Inspection & Release Gate, Verified Production Cost Tracking, 11 Production Reports + Secure CSV Export, Database-Backed Dashboard, and 16 Responsive Frontend Screens.  
+**Date:** 2026-12-04
+**Scope:** Feed Formulas / Bill of Materials (BOM) with Versioning & Snapshots, Production Planning & Live Raw Material Requirements, Production Batches, Controlled Material Issue / Consumption / Returns / Reversals integrated directly with Phase 2 Inventory, Finished Feed Output Receipt (Bags + Loose KG + Rejected), Wastage & Variance Tracking, Quality Control (QC) Inspection & Release Gate, Verified Production Cost Tracking, 11 Production Reports + Secure CSV Export, Database-Backed Dashboard, and 16 Responsive Frontend Screens.
 **Non-Scope Preserved:** No Phase 4 features (full accounting/GL/P&L, sales/purchasing invoicing) were introduced; all Phase 1 and Phase 2 tables, routes, and security boundaries remain intact.
 
 ---
@@ -1097,3 +1099,379 @@ Updated deployment manifests (without executing unauthorized live deployments or
 ## 66. Final Assessment
 
 **PHASES 1–6 COMPLETE & VERIFIED END-TO-END LOCALLY — PRODUCTION DEPLOYMENT READY** (awaiting authorized external cloud provisioning for Supabase, Redis, Render, Vercel, Stripe, and SMTP).
+
+---
+
+## 67. Post-Phase 6 Dummy / Auto-Generated Data Audit, Cleanup & Performance Hardening
+
+### 67.1 Full Project & Database Audit Classification
+
+An exhaustive inspection was performed across all 18 SQL migrations (`database/migrations/`), backend provisioning/API services (`backend/app/`), frontend screens (`frontend/src/`), and the local persistent PostgreSQL database (`tools/pglite-server/.pgdata`).
+
+| Classification | Source | Items Found | Action Taken |
+|----------------|--------|-------------|--------------|
+| **Confirmed Dummy / Automated Test Record** | Local DB (`tools/pglite-server/.pgdata`) | Automated smoke-test organization **`Step0 Smoke Mill`** (`<REDACTED_TEST_ORG_UUID>`, `step0-smoke@example.com`, created during Phase 4 Step 0 smoke test) + its 257 dependent rows (`1` owner user `Smoke Owner`, `1` auto-created `starter_trial` subscription, `5` roles, `245` role-permissions, `2` `product_units`, `2` `audit_logs`) | **SAFELY REMOVED** in an atomic FK-ordered transaction (`UPDATE organizations SET owner_user_id = NULL` → ordered deletes across child tables → `DELETE FROM organizations`), leaving zero broken FKs |
+| **Prefilled Sample Form Values** | Frontend UI (`frontend/src/components/`) | Pre-populated sample business values in 6 views: `ProductCatalogView.tsx` (`"Broiler Starter"`, `"500"`, `"25, 40, 50"`), `PayrollView.tsx` (`"Production"`, `"Mill Operator"`, `"45000"`, `"400"`, `"5000"`), `PayablesView.tsx` (`"100"`, `"80"`), `ReceivablesView.tsx` (`"100"`, `"150"`), `ExpensesAndTaxesView.tsx` (`"10"`, `"FY 2026"`, `"FY2026"`), `SuperAdminView.tsx` (`"25000"`, `"250000"`, `"50"`, `"15"`) | **CLEARED** to empty strings `""` (or `"0"` for optional thresholds/OT rate) with non-submitting HTML `placeholder` hints only; `tools/verify_e2e.py` updated to enter values explicitly |
+| **Genuine User-Created Business Data** | Local DB (`tools/pglite-server/.pgdata`) | 2 genuine user-registered organizations: **`[REDACTED_TENANT_1]`** (`[REDACTED_EMAIL]`) and **`[REDACTED_TENANT_2]`** (`[REDACTED_EMAIL]`), their 6 user accounts, active trial subscriptions, subscription history, notifications, audit logs, and user-created product category `Grain` | **PRESERVED 100% UNTOUCHED** |
+| **Legitimate System Catalogs & Configuration** | SQL Migrations (`003`–`018`) & Local DB | **125** canonical RBAC `permissions`, **4** configurable SaaS `subscription_plans` (`starter_trial`, `basic`, `professional`, `enterprise`), **1** `platform_settings` (`billing_defaults`), `alembic_version`, and `KG`/`BAG` standard measurement units provisioned on genuine user registration | **PRESERVED 100% UNTOUCHED** |
+| **On-Demand User-Triggered Templates & Live Dashboards** | Backend Services & APIs | Optional `seed_feedmill_coa_template()` (only executes when an admin explicitly clicks *"Apply Feed Mill Starter Template"*); all Admin, Accountant, Inventory, Production, Commercial, Financial, and Super Admin dashboards/reports query live PostgreSQL rows (zero fake or hardcoded statistics found); `backend/tests/` and `tools/verify_e2e.py` use ephemeral `memory://` DB instances only | **PRESERVED & VERIFIED** |
+
+### 67.2 Additional Fixes & Full-Stack Performance Hardening Applied
+- **User Creation Validation UX (`backend/app/api/helpers.py`, `backend/app/schemas/payloads.py`, `frontend/src/lib/api.ts`, `frontend/src/app/(app)/admin/users/page.tsx`):** Surfaced specific field-level validation messages instead of generic `"Request payload validation failed."`, normalized optional empty strings to `None`, and added inline error banners + password guidance inside the Add User modal.
+- **Backend RLS & Auth Query Optimization (`backend/app/security/rls.py`, `backend/app/security/rbac.py`, `backend/app/api/dashboard.py`, `backend/app/__init__.py`):** Consolidated 6 separate `set_config` calls into 1 SQL query, eliminated duplicate `apply_rls_to_connection` invocations per transaction, merged 5 sequential auth lookup queries into 1 joined PostgreSQL query (cutting per-request pre-handler round-trips from ~34 down to 6), removed duplicate dashboard branch query, and added stdlib `gzip` compression for API responses ≥ 1 KB.
+- **Frontend Speed Optimization (`frontend/package.json`, `frontend/next.config.ts`, `frontend/src/components/AppShell.tsx`, `frontend/src/lib/auth-context.tsx`):** Enabled Next.js 15 `--turbopack` in `dev`, added `optimizePackageImports: ["lucide-react"]`, disabled aggressive 70-link sidebar prefetch storm (`prefetch={false}`), lazy-mounted mobile drawer nav items, converted permission checks to O(1) `Set`, and added instant `sessionStorage` hydration with background `/api/v1/auth/me` revalidation.
+
+### 67.3 Post-Cleanup Verification Results
+- `node --liftoff-only database/verify_rls.mjs` — **PASSED** (18 migrations, 85 tables, 125 permissions, 4 subscription plans, fail-closed tenant/branch/Super Admin RLS).
+- `python -u -m pytest -v --tb=short` (in `backend/`) — **PASSED (28/28, 0 failures)** across Phases 1–6.
+- `npm.cmd run typecheck` (in `frontend/`) — **PASSED (0 TypeScript errors)**.
+
+
+---
+
+# PART VII — COMPLETE FUNCTIONAL AUDIT, FIXES & END-TO-END VERIFICATION
+
+## 68. Executive Summary of Audit Findings
+
+A comprehensive, code-level and live full-stack functional audit was performed across all **8 modules (A–H)**, **85 PostgreSQL tables**, **125 canonical permissions**, **281 backend Flask API routes** (`+10` business invoice/receipt endpoints added during this audit), and **123 Next.js App Router pages**.
+
+### Audit Outcome Summary
+- **Backend Security & Scope Isolation Hardened:** Closed critical `?branch_id=` authorization bypasses in General Ledger (`GET /api/v1/accounting/ledger`), all 18 Financial Reports (`GET /api/v1/reports/financial/*`), Payroll endpoints (`PUT /employees/:id`, run submit/approve/post/pay, payslip PDF, list filters), Inventory Transfers/Dashboard pending transfers, and AP/AR branch filters (including district-level scope support and safe UUID validation returning `400` on malformed UUIDs and `403` on unauthorized branches).
+- **Reporting & Date-Filter Accuracy Fixed:** Fixed same-day `date_to` exclusion in Inventory Reports (`end_of_day=True`), wired missing `date_from`/`date_to` filters and out-of-window PO/SO number hydration in Commercial Receiving/Dispatch reports, stripped internal `*_id` UUID columns from Financial/Production tables and Financial PDF exports, and removed `.slice(0, 8)` column truncation in Inventory Reports.
+- **Complete Business & SaaS Invoice & Payment Lifecycle Delivered:** Added full Draft/Post, View Detail Modal, Edit Draft, Cancel with automatic GL reversal, Download PDF, Print Invoice/Receipt, Multi-Line Items, Discount, Row-level Pay/Collect, Client & Server Overpayment Protection, Duplicate Payment Prevention, Overdue Detection, Payment Receipt/Voucher PDFs, and live Supplier/Customer outstanding balances.
+- **Missing UI Controls, CRUD Gaps & Role Bugs Fixed:** Added Edit User & Reactivate User, Edit Supplier & Edit Customer with full fields/categories, Edit Employee & status transitions, interactive Payroll Allowance/Deduction & Attendance/Overtime/Bonus capture, Journal line removal & line preview modal, Expense GL fallback & Tax Rate toggle & Fiscal Year Close, Cash/Bank reconciliation filter, Production Output KG fallback, Transfer partial-receipt bag math (`kg_per_bag_snapshot`), Billing permission gating (`subscription.manage` vs `billing.manage`), Auto-Renew toggle, Refund & Notification Retry buttons, and Super Admin Edit/Toggle Plan & Assign Plan controls.
+- **Full Automated Verification Passed:** `database/verify_rls.mjs` (**PASSED**), Backend `pytest` (**30/30 PASSED** in `60.96s`), Frontend `tsc --noEmit` (**PASSED, 0 errors**), Frontend `next build` (**PASSED, 123 routes, 0 ESLint errors**), Secret Exposure Scan (**PASSED, 0 leaks**), and Full-Stack Playwright E2E + Responsive Suite (`tools/verify_e2e.py`, **PASSED, exit code 0**).
+
+---
+
+## 69. Missing UI Controls & Data-Entry Gaps Found and Fixed
+
+| Module / Screen | Gap Discovered in Audit | Fix Implemented | Status |
+|---|---|---|---|
+| **Users (`/admin/users`)** | Missing Edit User form, missing Reactivate User button for deactivated accounts, and missing `phone`/`job_title` inputs | Added Edit User modal (`PATCH /api/v1/users/:id`), Reactivate button, and `phone`/`job_title` inputs | **FIXED & VERIFIED** |
+| **Permissions (`/admin/permissions`)** | Clicking a role triggered full loading flash due to `useEffect` dependency on `selectedRole` | Decoupled role selection from initial fetch | **FIXED & VERIFIED** |
+| **Organization Settings (`/admin/organization`)** | Stale "future phase" placeholder text for Billing | Replaced with active navigation link to `/admin/billing` | **FIXED & VERIFIED** |
+| **Inventory Ledger (`/admin/inventory/ledger`)** | Missing 6 transaction types (`production_issue`, `production_output`, `production_return`, `purchase_receipt`, `sales_dispatch`, `transfer_cancel`) and unlinked warehouse dropdown | Added all missing transaction types and linked warehouse filter to selected branch | **FIXED & VERIFIED** |
+| **Inventory Transfers (`/admin/inventory/transfers`)** | Partial-receipt BAG pre-fill ignored `in_transit_remaining_kg` and referenced wrong field | Fixed to compute `Math.floor(in_transit_remaining_kg / kg_per_bag_snapshot)` | **FIXED & VERIFIED** |
+| **Inventory Reports (`/admin/inventory/reports`)** | Table truncated columns after 8 (`Object.keys(...).slice(0, 8)`) | Removed `.slice(0, 8)` cap so all report columns render | **FIXED & VERIFIED** |
+| **Production Outputs (`/admin/production/outputs`)** | Finished products with zero active packagings left `input_unit="BAG"` blocking submission | Auto-switches `input_unit` to `"KG"` when no active packagings exist | **FIXED & VERIFIED** |
+| **Production Reports (`/admin/production/reports`)** | Displayed raw `*_id` UUID columns in report tables | Filtered out internal `*_id` UUID columns | **FIXED & VERIFIED** |
+| **Suppliers (`/admin/purchases/suppliers` & `[id]`)** | Missing Edit Supplier modal, missing `email`/`city`/`address` fields, missing `equipment` category, no live AP balance on detail page | Added Edit Supplier modal, full fields/categories, and live AP Balance Due card | **FIXED & VERIFIED** |
+| **Customers (`/admin/sales/customers` & `[id]`)** | Missing Edit Customer modal, missing `email`/`city`/`address` fields, missing `retailer`/`other` categories, no live AR balance on detail page | Added Edit Customer modal, full fields/categories, and live AR Balance Due card | **FIXED & VERIFIED** |
+| **Accountant Commercial (`/accountant/commercial`)** | Unhandled `Promise.all` failed whole page for partial-permission accountants; fetched `/api/v1/branches` instead of `/api/v1/accountant/branches` | Guarded optional calls with `.catch()` and switched to `/api/v1/accountant/branches` | **FIXED & VERIFIED** |
+| **Journals (`/admin/accounting/journals`)** | Missing Remove Line button and missing Journal Lines detail view | Added Remove Line action and Journal Lines preview modal | **FIXED & VERIFIED** |
+| **Cash & Bank (`/admin/finance/bank-reconciliation`)** | Dead ternary rendered all accounts instead of bank accounts in reconciliation mode | Filtered reconciliation selector to `account_type === "bank"` | **FIXED & VERIFIED** |
+| **Expenses & Taxes (`/admin/finance/expenses`, `/taxes`)** | Expense categories allowed empty GL account; Post GL failed without fallback cash/bank; missing Tax active toggle and Close Fiscal Year button | Required default Expense GL, passed fallback `cash_bank_account_id`, added Tax Rate toggle and Close Fiscal Year action | **FIXED & VERIFIED** |
+| **Financial Reports (`/admin/finance/reports` & all 18)** | Displayed raw internal `*_id` UUID columns in UI tables and exported UUIDs in PDFs | Filtered `*_id` columns in UI and backend `_pdf_response` | **FIXED & VERIFIED** |
+| **Payroll (`/admin/payroll/*`)** | Users with `payroll.approve`/`payroll.pay` (without `payroll.process`) loaded empty runs; missing Edit Employee & status change; hardcoded `components.slice(0, 2)`; missing attendance/overtime/bonus capture; missing payment method/date/reference inputs | Fixed permission-based loading, added Edit Employee + status transitions, interactive Allowance/Deduction selector, Attendance/Overtime/Bonus override grid wired to `POST /api/v1/payroll/runs`, and full payment metadata inputs | **FIXED & VERIFIED** |
+| **SaaS Billing (`/admin/billing/*`)** | Renew/Cancel gated on `billing.manage` instead of `subscription.manage`; sub-pages 403'd without `subscription.view`; missing Print, Auto-Renew toggle, Refund, Notification Retry, and `markRead` error handling | Fixed permission gates, added `/usage` fallback, added Print Invoice/Receipt, Auto-Renew toggle, Refund action, Notification Retry, `try/catch` on `markRead`, and gateway-aware checkout redirect | **FIXED & VERIFIED** |
+| **Platform Super Admin (`/super-admin/*`)** | Missing Edit Plan, Activate/Deactivate Plan, Assign Plan to Org, org status filter, and audit reason length validation | Added Edit Plan, Activate/Deactivate Plan, Assign Plan modal, org status filter, and min-3-char audit reason guard | **FIXED & VERIFIED** |
+
+---
+
+## 70. Complete Invoice & Payment System Audit & Fixes
+
+Both **Business Invoices (AP Supplier Bills & AR Customer Invoices)** and **SaaS Subscription Invoices** were audited end-to-end against every lifecycle requirement:
+
+### New Business Invoice & Receipt Endpoints Added (`+10` routes -> **281 total Flask `/api/*` routes**)
+1. `GET /api/v1/finance/ap/invoices/<invoice_id>` — Full AP invoice detail (org info, supplier details, itemized lines, subtotal/discount/tax/total/paid/balance, linked payments)
+2. `PATCH /api/v1/finance/ap/invoices/<invoice_id>` — Edit draft AP invoice (strictly blocked with `400` once posted/paid/cancelled)
+3. `POST /api/v1/finance/ap/invoices/<invoice_id>/cancel` — Cancel draft or posted AP invoice (auto-generates GL reversal journal for posted invoices; blocks cancellation if payments exist)
+4. `GET /api/v1/finance/ap/invoices/<invoice_id>/pdf` — Server-generated branded PDF Supplier Bill
+5. `GET /api/v1/finance/ap/payments/<payment_id>/receipt.pdf` — Server-generated PDF Supplier Payment Voucher
+6. `GET /api/v1/finance/ar/invoices/<invoice_id>` — Full AR invoice detail (org info, customer details, itemized lines, financial totals, linked receipts)
+7. `PATCH /api/v1/finance/ar/invoices/<invoice_id>` — Edit draft AR invoice (strictly blocked once posted)
+8. `POST /api/v1/finance/ar/invoices/<invoice_id>/cancel` — Cancel draft or posted AR invoice with automatic GL reversal
+9. `GET /api/v1/finance/ar/invoices/<invoice_id>/pdf` — Server-generated branded PDF Customer Invoice
+10. `GET /api/v1/finance/ar/payments/<payment_id>/receipt.pdf` — Server-generated PDF Customer Payment Receipt
+
+### Verified Invoice & Payment Controls (`PASSED` via Pytest + Playwright)
+- **Multi-line creation, discount, tax calculation & Draft vs Post Immediately** (`PayablesView.tsx`, `ReceivablesView.tsx`, `finance_service.py`) — **PASSED**
+- **Invoice Status Transitions:** `draft` -> `posted` -> `partially_paid` -> `paid`; `overdue` detection when `due_date < today` and `balance_due > 0`; `cancelled` with GL reversal — **PASSED**
+- **Partial & Multiple Payments:** Tested splitting a 10,000 invoice into 6,000 (`partially_paid`, balance `4,000`) + 4,000 (`paid`, balance `0`) via both pytest and live Playwright UI — **PASSED**
+- **Overpayment Prevention:** Client-side guard + server-side atomic check rejecting payments exceeding `balance_due` (`400`) — **PASSED**
+- **Duplicate Payment Prevention:** Idempotency key enforcement rejecting duplicate payment replay (`409` / idempotent return) — **PASSED**
+- **PDF & Print Support:** Download Invoice PDF, Download Receipt/Voucher PDF, and clean browser Print view for AP, AR, and SaaS invoices/receipts — **PASSED**
+- **Live Supplier/Customer Outstanding Balances:** `GET /api/v1/purchases/suppliers/:id` and `GET /api/v1/sales/customers/:id` now return live `outstanding_balance` aggregated from active AP/AR invoices and rendered on both detail pages — **PASSED**
+- **SaaS Payment Gateway & Webhooks:** Sandbox checkout + server-side verification, HMAC-SHA256 webhook signature enforcement, replay idempotency, auto-renew toggle, and refund support — **PASSED**
+
+---
+
+## 71. Module-by-Module Functional Audit Results (Modules A–H)
+
+| Module | Scope Verified | Result |
+|---|---|---|
+| **A. Organization & User Management** | Org registration, settings, districts, branches, user creation/edit/deactivate/reactivate, role & branch assignment, RBAC enforcement | **PASSED** |
+| **B. Inventory Management** | Categories, raw materials, finished products, packagings (`KG`/`BAG`), warehouses, opening stock, receipts, issues, negative-stock prevention, adjustments, transfers (including partial receipt bag math), ledger (all transaction types), alerts, reports | **PASSED** |
+| **C. Production & Manufacturing** | Formulas/BOMs & versions, plans, material requirements, material issues & stock deduction, returns, outputs (KG & BAG), wastage/variance, QC, costs, batch traceability, 16 UI screens | **PASSED** |
+| **D. Purchases & Suppliers** | Supplier CRUD (incl. edit/contact/category/live AP balance), requisitions, POs, goods receiving (`+300 KG` -> inventory), purchase history & reports with date filtering | **PASSED** |
+| **E. Sales & Customers** | Customer CRUD (incl. edit/contact/category/live AR balance), quotations, sales orders, fulfillment, dispatches (`-100 KG` -> inventory), sales reports with date filtering | **PASSED** |
+| **F. Accounting & Finance** | CoA & starter template, fiscal years & close, periods, balanced double-entry journals (remove line + preview modal), GL with branch authorization, Cash/Bank & reconciliation filter, AP/AR full invoice & payment lifecycle, expenses, tax rates, all 18 financial reports + PDF/CSV | **PASSED** |
+| **G. Payroll** | Employees CRUD (incl. edit & status), salary components & interactive structure builder, attendance/overtime/bonus per-run overrides, run submit/approve/post GL/pay, payslip PDF, branch/district isolation | **PASSED** |
+| **H. SaaS Subscriptions, Billing & Super Admin** | Configurable plans (create/edit/toggle), org plan assignment, plan switching, quota enforcement, Sandbox payment verify, webhooks, auto-renew, refunds, notifications + retry, Super Admin audit logs & tenant isolation | **PASSED** |
+
+---
+
+## 72. Accounting, Integration, RBAC, Security & Dummy-Data Verification
+
+- **Accounting & Financial Calculation Verification (`PASSED`):** Double-entry balance enforcement (`total_debit == total_credit`), Trial Balance, Profit & Loss, Balance Sheet, Cash Flow, AP/AR aging, GL reversal on invoice cancel, and Payroll GL posting verified via `test_accounting_finance_payroll.py` and `test_audit_invoices_security_and_fixes.py`.
+- **Inventory, Production, Purchase & Sales Integration Verification (`PASSED`):** Confirmed stock increases on Opening Stock, Stock In, Purchase Receiving (`+300 KG`), and Production Output; confirmed stock decreases on Stock Out, Production Material Issue, and Sales Dispatch (`-100 KG`), with negative-stock prevention and full ledger reconciliation verified live in `tools/verify_e2e.py`.
+- **Role, Permission & Access Control Verification (`PASSED`):** Verified 125 canonical permissions across Admin, Accountant (read-only billing, commercial review, strict redirect from `/admin/*` & `/super-admin`), Branch Manager, Production/Inventory roles, and Platform Super Admin.
+- **Security, Tenant Isolation & Validation Verification (`PASSED`):**
+  - `database/verify_rls.mjs`: Verified **85 tables** with `ENABLE + FORCE ROW LEVEL SECURITY`, fail-closed behavior, Org A/B isolation, Branch A1/A2 isolation, and Platform Super Admin isolation.
+  - `test_audit_invoices_security_and_fixes.py`: Verified `?branch_id=<unauthorized>` returns **403**, malformed UUID returns **400**, across GL, Financial Reports, Payroll, and Finance APIs.
+  - Frontend secret exposure scan (`frontend/src`): **0 leaks**.
+- **Dummy / Auto-Generated Data Verification (`PASSED`):** Local DB (`tools/pglite-server/.pgdata`) contains zero dummy/smoke-test organizations (`Step0 Smoke Mill` removed in §67), frontend forms contain zero prefilled dummy values, and genuine user organizations (`[REDACTED_TENANT_1]`, `[REDACTED_TENANT_2]`), 4 SaaS subscription plans, and 125 permissions are preserved intact.
+
+---
+
+## 73. Test Execution Results Matrix
+
+| Verification Suite | Command Executed | Status | Verified Result |
+|---|---|---|---|
+| **PostgreSQL Schema & RLS (85 Tables)** | `node --liftoff-only database/verify_rls.mjs` | **PASSED** | Exit 0; 18 migrations, 85 tables, 125 permissions, 4 SaaS plans, fail-closed tenant/branch/Super Admin RLS |
+| **Full Backend Pytest Suite** | `python -u -m pytest -v --tb=short` (in `backend/`) | **PASSED** | **30/30 PASSED** in `60.96s` (0 failures; includes new `test_audit_invoices_security_and_fixes.py`) |
+| **Backend Flask Route Count** | Flask `app.url_map` inspection | **PASSED** | Exact **281** `/api/*` routes (`+10` AP/AR invoice & receipt endpoints) |
+| **Frontend TypeScript Typecheck** | `npm.cmd run typecheck` (`tsc --noEmit`) | **PASSED** | Exit 0; **0 TypeScript errors** |
+| **Frontend Production Build & Lint** | `npm.cmd run build` (`next build`) | **PASSED** | Exit 0; **123 routes** (`119` static + `4` dynamic `[id]` + `34 kB` middleware), 0 ESLint/type errors |
+| **Frontend Secret Leak Scan** | PowerShell `Select-String` across `frontend/src` | **PASSED** | **0 matches** for secrets/service keys |
+| **Full-Stack Playwright E2E + Responsive** | `python -u tools/verify_e2e.py` | **PASSED** | Exit 0 (`7m53s`); live PGlite + Alembic + Flask + Next.js production server; all Phases 1–6 + Customer Invoice Create/View/Partial Pay/Settle + Desktop (`1280px`), Tablet (`768px`), Mobile (`375px` + drawer) `0px` overflow + Accountant isolation |
+| **Live External Cloud Services** | Supabase Auth, Render, Vercel, live Stripe, managed Redis, live SMTP | **NOT TESTED** | No external cloud accounts or API keys provisioned in this local workspace |
+
+---
+
+## 74. Complete List of Files Modified / Added During Functional Audit
+
+### Backend (`17` files: `16` modified, `1` added)
+- `backend/app/__init__.py`, `backend/app/api/helpers.py`, `backend/app/schemas/payloads.py`, `backend/app/security/rbac.py`, `backend/app/security/rls.py`, `backend/app/api/dashboard.py` (validation UX + auth/RLS/gzip performance)
+- `backend/app/api/accounting.py` (GL `?branch_id=` authorization fix)
+- `backend/app/api/financial_reports.py` (18-report `?branch_id=` authorization, district filtering, PDF column cleanup)
+- `backend/app/api/payroll.py` (branch/district scope enforcement across employee/run/payslip endpoints)
+- `backend/app/api/inventory_reports.py` (`end_of_day=True` date_to fix + pending transfer scope filtering)
+- `backend/app/api/commercial_reports.py` (receiving/dispatch date filters + PO/SO number hydration)
+- `backend/app/schemas/accounting.py`, `backend/app/services/finance_service.py`, `backend/app/api/finance.py` (10 new AP/AR invoice detail/edit/cancel/PDF/receipt endpoints + district/UUID scope hardening)
+- `backend/app/api/purchases.py`, `backend/app/api/sales.py` (live AP/AR `outstanding_balance` on supplier/customer detail)
+- `backend/tests/test_audit_invoices_security_and_fixes.py` (**NEW** — comprehensive AP/AR invoice lifecycle, PDFs, balances, branch-isolation & date-filter regression tests)
+
+### Frontend & Tooling (`30` files modified)
+- `frontend/next.config.ts`, `frontend/package.json`, `frontend/src/lib/api.ts`, `frontend/src/lib/auth-context.tsx`, `frontend/src/components/AppShell.tsx`
+- `frontend/src/lib/accounting-types.ts` (`InvoiceLineItem`, `notes`/`items` on AP/AR invoices, `cash_bank_account_id` on `ExpenseRecord`)
+- `frontend/src/components/phase5/PayablesView.tsx`, `frontend/src/components/phase5/ReceivablesView.tsx`
+- `frontend/src/components/phase5/CashBankView.tsx`, `frontend/src/components/phase5/ExpensesAndTaxesView.tsx`, `frontend/src/components/phase5/FinancialReportView.tsx`, `frontend/src/components/phase5/JournalsView.tsx`, `frontend/src/components/phase5/PayrollView.tsx`
+- `frontend/src/components/phase6/BillingPortalView.tsx`, `frontend/src/components/phase6/SuperAdminView.tsx`
+- `frontend/src/components/commercial/CommercialReportView.tsx`, `frontend/src/components/inventory/ProductCatalogView.tsx`
+- `frontend/src/app/(app)/admin/users/page.tsx`, `frontend/src/app/(app)/admin/permissions/page.tsx`, `frontend/src/app/(app)/admin/organization/page.tsx`
+- `frontend/src/app/(app)/admin/inventory/ledger/page.tsx`, `frontend/src/app/(app)/admin/inventory/reports/page.tsx`, `frontend/src/app/(app)/admin/inventory/transfers/page.tsx`
+- `frontend/src/app/(app)/admin/production/outputs/page.tsx`, `frontend/src/app/(app)/admin/production/reports/page.tsx`
+- `frontend/src/app/(app)/admin/purchases/suppliers/page.tsx`, `frontend/src/app/(app)/admin/purchases/suppliers/[id]/page.tsx`
+- `frontend/src/app/(app)/admin/sales/customers/page.tsx`, `frontend/src/app/(app)/admin/sales/customers/[id]/page.tsx`
+- `frontend/src/app/(app)/accountant/commercial/page.tsx`
+- `tools/start_local_dev.ps1`, `tools/verify_e2e.py` (isolated port execution + live Business Customer Invoice/Partial/Full Payment E2E workflow)
+
+---
+
+## 75. Remaining Issues, Non-Blocking Polish Backlog & External Blockers
+
+1. **External Infrastructure Not Yet Provisioned (`NOT TESTED` against live cloud):** Supabase Auth (`AUTH_PROVIDER=supabase`), managed Redis (`REDIS_URL`), Render backend deployment, Vercel frontend deployment, live Stripe webhook endpoint, and transactional SMTP credentials (`EMAIL_PROVIDER=unconfigured` — email invoice sending logs `skipped_unconfigured` honestly until SMTP keys are configured).
+2. **Non-Blocking Low-Priority Functional Polish Backlog (Not Required for Core Stabilization):**
+   - Standalone daily `attendance` table does not exist (working/present days, overtime hours, and bonuses are currently captured per payroll run via `POST /api/v1/payroll/runs`).
+   - Draft Formula in-place editing UI on `/admin/production/formulas`, multi-line PO/SO creation forms on `/admin/purchases/orders` and `/admin/sales/orders`, and dedicated AP/AR Credit Notes UI can be added in a future UX iteration (backend models/APIs already support multi-line POs/SOs).
+   - In `tools/verify_e2e.py`, one expected `400 (BAD REQUEST)` browser console entry appears during the deliberate negative-stock over-issue test confirming backend rejection.
+
+---
+
+## 76. Final Functional & Production Readiness Assessment
+
+- **Local Functional Audit & End-to-End Verification Status:** **COMPLETE & PASSED** (85 PostgreSQL tables with `FORCE RLS`, 125 permissions, 281 backend API routes, 123 Next.js routes, 30/30 pytest, 0 TS/ESLint errors, 0 secret leaks, full-stack Playwright E2E + responsive `exit code 0`).
+- **Production Deployment Status:** **READY FOR CLOUD PROVISIONING & CUTOVER** once authorized credentials for Supabase, Redis, Render, Vercel, Stripe, and SMTP are configured and post-deploy smoke tests are executed.
+
+
+---
+
+## Professional UI/UX Cleanup & Sidebar Navigation Improvements
+
+### 1. Issues Discovered During Full Frontend Audit
+
+1. **Sidebar Scroll Reset Root Cause (`frontend/src/components/AppShell.tsx`):**
+   - **Previous Behavior:** The desktop `<aside>` was placed inside a `min-h-dvh` flex container without a viewport-bounded height (`h-dvh` / `sticky top-0`). Because all 10 navigation groups (~70+ links) were permanently expanded, `<aside>` grew taller than the viewport (~3,500px), so scrolling down to bottom modules (Payroll, Billing, Account) actually scrolled `window`. On every Next.js App Router navigation, Next.js scrolled `window` back to `y = 0`, resetting the sidebar to the very top.
+   - **No Collapsible Navigation State:** All module sections remained permanently expanded with no way to collapse unused modules or persist expanded/collapsed state across navigations.
+2. **AI-Generated / Template / Internal Architecture Copy Visible to End Users:**
+   - Visible `"Phase 2"` references across 4 production, purchasing, and sales screens (`material-issues`, `requirements`, `receiving`, `fulfillment`).
+   - Template / internal labels: `"Admin Control Plane"`, `"starter_trial"` / `"starter trial"` fallback labels, `"Tenant Metadata"`, `"Slug"`, `"Financial Reports (18)"`, `"Financial Reports Center (18 Reports)"`, `"Apply Feed Mill Starter Template"`, `"Pay (Sandbox Verify)"`, decorative `"Gateway: SANDBOX (SANDBOX MODE)"` dev badge, `"configure mappings via API"`, `"Rate Limiter Backend"` infra metric card, `"Authoritative KG Impact"`, `"immutable ledger"`, `"backend transactional availability checks"`, and `"Database-derived"` descriptions.
+   - Raw snake_case delivery/action strings exposed in UI (`skipped_unconfigured`, `in_app`, raw `log.action` dot-codes).
+   - Repetitive identical subtitle copied across all 7 Payroll sub-pages and inconsistent pagination (`"Prev"` vs `"Previous"`) and hyphenation (`"Branch-Wise"` vs `"Branch-wise"`).
+3. **Dead / Unimplemented Buttons Check:** Audited all visible buttons across `frontend/src/` — **0 dead or unimplemented buttons** were found; every button triggers a live handler or form submission.
+4. **Raw Anchor Link:** `frontend/src/app/(app)/admin/organization/page.tsx` used a raw `<a href="/admin/billing">` instead of Next.js `<Link>`, causing an unnecessary full-page reload.
+
+---
+
+### 2. Sidebar Navigation — Before vs. After
+
+| Aspect | Previous Behavior | New Behavior (`AppShell.tsx` + `globals.css`) |
+|---|---|---|
+| **Scroll Container** | `<aside>` grew past viewport height; scrolling sidebar scrolled `window` | Desktop `<aside>` is `sticky top-0 h-dvh`; `<nav>` (`erp-sidebar-scroll`) scrolls 100% independently of `window` (`overscroll-behavior: contain`) |
+| **Scroll Persistence** | Reset to `0px` on every route change | Preserved in ref + `sessionStorage` (`fm_erp_sidebar_scroll`) across route changes and reloads (verified `2830px -> 2798px -> 2798px` with `window.scrollY = 0`) |
+| **Active Item Visibility** | User had to manually scroll down after navigating | Automatically checks `getBoundingClientRect()` on route change; calls `scrollIntoView({ block: "nearest" })` **only** when the active link is outside the visible sidebar viewport |
+| **Collapsible Groups** | Permanently flat expanded list | Collapsible section buttons (`aria-expanded` + chevrons) with state persisted in `sessionStorage` (`fm_erp_sidebar_groups`); active route's group auto-opens without altering other groups |
+| **Mobile Drawer** | Native `<dialog>` drawer | Preserved native `<dialog className="erp-drawer">` with `overscroll-behavior: contain`, independent `<nav>` scroll, and automatic active-item scroll-into-view on open |
+| **Scrollbar Styling** | Unstyled native scrollbar | WCAG-compliant thin dark scrollbar (`scrollbar-width: thin`, `scrollbar-color: #64748b #0f172a`, >4:1 contrast) + `@supports not (scrollbar-color: auto)` WebKit fallback |
+
+---
+
+### 3. Generic / Template Copy Removed or Replaced & Buttons Improved
+
+- **Navigation & Shell (`AppShell.tsx`):** `"Admin Control Plane"` → `"Operations & Admin"`; `"Financial Reports (18)"` → `"Financial Reports"`; `"Purchases & Sales (Read-Only)"` → `"Purchases & Sales"`; `"SaaS Billing (Read-Only)"` → `"Subscription & Billing"`; cleaner module headers (`Administration`, `Inventory`, `Production`, `Purchasing`, `Sales`, `Accounting`, `Finance`, `Payroll`, `Billing`, `Platform Admin`, `Account`).
+- **Dashboards & Organization (`admin/page.tsx`, `admin/organization/page.tsx`, `accountant/page.tsx`, `accountant/commercial/page.tsx`):** Replaced the `"Subscription Plan" / "starter_trial" ("Trial Plan")` KPI card on the Admin Dashboard with a live **`Access Scope`** KPI (`Organization` / `District` / `Branch` linked to `/admin/organization`), mapped `starter_trial` to `"Standard"` on Organization Settings, replaced `"Tenant Metadata"`/`"Slug"` with `"Subscription & Account"`/`"Account ID"`, converted `<a href="/admin/billing">` to Next.js `<Link>`, formatted audit actions cleanly, standardized `"By Branch"` / `"By Supplier"` / `"By Customer"` / `"By Product"`, and added an actionable `"Create your first branch →"` empty state.
+- **Billing & Super Admin (`BillingPortalView.tsx`, `SuperAdminView.tsx`):** Removed decorative `"Gateway: SANDBOX (SANDBOX MODE)"` dev badge from customer UI (only shown when live), renamed `"Pay (Sandbox Verify)"` → `"Pay Invoice"`, formatted notification channels/statuses cleanly (`In-App`, `Email`, `Email not configured`), dynamically labeled `"Trial Ends"` vs `"Next Billing Date"`, and replaced `"Rate Limiter Backend"` with `"Active Rate Protection"`.
+- **Accounting, Finance & Payroll (`ChartOfAccountsView.tsx`, `ExpensesAndTaxesView.tsx`, `FinancialReportView.tsx`, `JournalsView.tsx`, `PayablesView.tsx`, `ReceivablesView.tsx`, `PayrollView.tsx`, `finance/reports/page.tsx`):** Renamed `"Apply Feed Mill Starter Template"` → `"Load Default Accounts"`, removed `"via API"` developer text from GL mappings empty state, gave each of the 7 Payroll modes its own specific subtitle, and cleaned up overly technical subtitles.
+- **Inventory, Production, Purchases, Sales & Auth:** Removed all 5 visible `"Phase 2"` references (`material-issues`, `requirements`, `receiving`, `fulfillment`), replaced `"Authoritative KG Impact"`, `"immutable ledger"`, `"Verified from issue WAC"`, and `"Database-derived"` jargon with clear commercial ERP copy, and standardized pagination (`"Prev"` → `"Previous"`).
+
+---
+
+### 4. Exact Files Modified (`47` files: `46` frontend files + `tools/verify_e2e.py` — Zero Extra Report Files Created)
+
+- `frontend/src/app/globals.css`, `frontend/src/components/AppShell.tsx`, `frontend/src/lib/api.ts`
+- `frontend/src/app/layout.tsx`, `frontend/src/app/page.tsx`, `frontend/src/app/login/page.tsx`, `frontend/src/app/register/page.tsx`
+- `frontend/src/app/(app)/admin/page.tsx`, `frontend/src/app/(app)/admin/organization/page.tsx`, `frontend/src/app/(app)/admin/permissions/page.tsx`, `frontend/src/app/(app)/admin/users/page.tsx`
+- `frontend/src/app/(app)/accountant/page.tsx`, `frontend/src/app/(app)/accountant/commercial/page.tsx`, `frontend/src/app/(app)/accountant/finance/reports/page.tsx`, `frontend/src/app/(app)/admin/finance/reports/page.tsx`
+- `frontend/src/app/(app)/admin/inventory/page.tsx`, `frontend/src/app/(app)/admin/inventory/categories/page.tsx`, `frontend/src/app/(app)/admin/inventory/units-packaging/page.tsx`, `frontend/src/app/(app)/admin/inventory/opening-stock/page.tsx`, `frontend/src/app/(app)/admin/inventory/stock-out/page.tsx`, `frontend/src/app/(app)/admin/inventory/adjustments/page.tsx`, `frontend/src/app/(app)/admin/inventory/transfers/page.tsx`, `frontend/src/app/(app)/admin/inventory/ledger/page.tsx`, `frontend/src/app/(app)/admin/inventory/reports/page.tsx`, `frontend/src/components/inventory/StockMovementView.tsx`
+- `frontend/src/app/(app)/admin/production/page.tsx`, `frontend/src/app/(app)/admin/production/formulas/page.tsx`, `frontend/src/app/(app)/admin/production/requirements/page.tsx`, `frontend/src/app/(app)/admin/production/material-issues/page.tsx`, `frontend/src/app/(app)/admin/production/wastage-variance/page.tsx`, `frontend/src/app/(app)/admin/production/costs/page.tsx`
+- `frontend/src/app/(app)/admin/purchases/suppliers/page.tsx`, `frontend/src/app/(app)/admin/purchases/receiving/page.tsx`, `frontend/src/app/(app)/admin/purchases/reports/page.tsx`
+- `frontend/src/app/(app)/admin/sales/customers/page.tsx`, `frontend/src/app/(app)/admin/sales/fulfillment/page.tsx`, `frontend/src/app/(app)/admin/sales/reports/page.tsx`
+- `frontend/src/components/phase5/ChartOfAccountsView.tsx`, `frontend/src/components/phase5/ExpensesAndTaxesView.tsx`, `frontend/src/components/phase5/FinancialReportView.tsx`, `frontend/src/components/phase5/JournalsView.tsx`, `frontend/src/components/phase5/PayablesView.tsx`, `frontend/src/components/phase5/ReceivablesView.tsx`, `frontend/src/components/phase5/PayrollView.tsx`
+- `frontend/src/components/phase6/BillingPortalView.tsx`, `frontend/src/components/phase6/SuperAdminView.tsx`
+- `tools/verify_e2e.py` (synced updated button/heading labels + added automated persistent sidebar scroll assertion)
+
+---
+
+### 5. Actual Verification Results
+
+| Verification Check | Result | Observed Output |
+|---|---|---|
+| **Frontend TypeScript Typecheck (`npm.cmd run typecheck`)** | **PASSED** | Exit `0` — 0 TypeScript errors |
+| **Template / Phase Copy Scan (`frontend/src`)** | **PASSED** | 0 visible UI occurrences of `Phase 2`, `Admin Control Plane`, `Pay (Sandbox Verify)`, `Apply Feed Mill Starter Template`, `configure mappings via API`, `Financial Reports (18`, `Tenant Metadata`, or `Database-derived` |
+| **Live Playwright Sidebar Scroll Persistence & UI Verification** | **PASSED** | Exit `0` (`36s`) — verified independent viewport-locked `<aside>`, sidebar scroll preserved across bottom-module navigations (`2830px -> 2798px -> 2798px`, `window.scrollY = 0`), active bottom link auto-visible, collapsible group state persisted across route transitions, `Load Default Accounts` button functional, and `0px` horizontal overflow across Desktop (`1280x800`), Tablet (`768x1024`), and Mobile (`375x812` + mobile drawer) |
+| **Database & Functional Safety** | **PASSED** | Zero database tables, migrations, security policies, or existing `.pgdata` records modified or deleted |
+
+---
+
+### 6. Remaining Non-Blocking UI Polish Backlog
+
+- **13 remaining native browser `window.prompt()` / `window.confirm()` dialogs** in secondary Finance, Accounting, Billing, and Super Admin actions can be migrated to styled `<ModalDialog>` / `<ConfirmDialog>` components in a future polish iteration:
+  - `frontend/src/components/phase5/CashBankView.tsx` (1 call — line 123)
+  - `frontend/src/components/phase5/ExpensesAndTaxesView.tsx` (2 calls — lines 175, 220)
+  - `frontend/src/components/phase5/JournalsView.tsx` (2 calls — lines 114, 118)
+  - `frontend/src/components/phase5/PayablesView.tsx` (1 call — line 223)
+  - `frontend/src/components/phase5/ReceivablesView.tsx` (1 call — line 215)
+  - `frontend/src/components/phase6/BillingPortalView.tsx` (3 calls — lines 201, 230, 293)
+  - `frontend/src/components/phase6/SuperAdminView.tsx` (3 calls — lines 118, 139, 141)
+
+---
+
+## Final Registration Validation Verification
+
+**Verification Date:** 2026-12-10
+**Scope:** Strict Client-Side & Server-Side Organization Registration Validation (`POST /api/v1/auth/register` & `/register`)
+**Code Changes During Verification:** None — all checks passed without requiring any application code or schema modifications.
+
+### 1. Reviewed Registration Files
+- `backend/app/schemas/payloads.py` (`RegisterOrganizationSchema`, `normalize_phone`, strict format validators for organization name, legal name, registration/NTN number, owner full name, email, Pakistani/international phone normalization, country, currency allow-list, IANA timezone, password policy, and `extra="forbid"`).
+- `frontend/src/app/register/page.tsx` (on-blur and live client validation across all fields, required Phone Number, browser-only Confirm Password with eye toggle, red error highlighting + auto-clearing field errors, submit button lock while errors exist, server field-error mapping, and post-201 success banner).
+- `backend/tests/conftest.py` & `backend/tests/test_organizations.py` (22 organization & direct-request registration validation tests).
+- `tools/verify_e2e.py` (client-side validation & registration E2E step).
+
+### 2. Exact Verification Results
+
+| Check | Environment | Result | Observed Output |
+|---|---|---|---|
+| **Backend Registration, Auth & Security Pytest Suite** (`pytest tests/test_organizations.py tests/test_auth.py tests/test_security.py -v --tb=short`) | Disposable `memory://` PGlite PostgreSQL + Alembic `head` | **PASSED** | `27 passed, 0 failed` in `5.98s` (22 org/registration validation tests + 3 auth lifecycle/reset/rate-limit tests + 2 SQLi/XSS/CSRF/audit security tests) |
+| **Frontend TypeScript Typecheck** (`npm.cmd run typecheck` / `tsc --noEmit`) | Local `frontend/` | **PASSED** | Exit `0` — `0` TypeScript errors |
+| **Client-Side Validation & Responsive Flow** (Playwright Desktop `1280x800`, Tablet `768x1024`, Mobile `375x812`) | Live Next.js `/register` | **PASSED** | Empty submit, single missing field (phone), invalid email, invalid phone, weak passwords (`short1`, `onlyletters`, `12345678`), and mismatched confirm password all blocked with `0` API calls, inline errors auto-cleared on fix, `0px` horizontal overflow |
+| **Invalid Direct Backend Requests — Zero Partial DB Records** | Disposable `memory://` PGlite + isolated Flask API | **PASSED** | 6/6 invalid direct POSTs (empty body, invalid email, numeric owner name, short phone, weak password, unauthorized `is_platform_super_admin` field) returned `422 Unprocessable Entity`; all 9 tables remained at `0` rows |
+| **Full Browser Valid Registration & Related DB Records** | Live Next.js `/register` routed via Playwright to disposable Flask + `memory://` PGlite | **PASSED** | `POST /api/v1/auth/register` → `201 Created`, success banner shown (`was created successfully`), redirected to `/admin` (`Admin Dashboard`). Verified DB rows: `organizations=1` (`slug=indus-agro-feed-mills`, `contact_phone=+92-300-1234567`, `status=active`, `owner_user_id` linked), `user_profiles=1` (`email=tariq@indusagro.com`, `phone=+92-300-1234567`, Argon2 hash), `roles=5` (`accountant`, `branch_manager`, `company_owner`, `data_entry_operator`, `district_manager`), `role_permissions=245`, `subscriptions=1` (`starter_trial` / `trialing`), `subscription_history=1`, `platform_notifications=1`, `product_units=2` (`BAG`, `KG`), `audit_logs=1` |
+| **Duplicate Email Handling** | Browser `/register` → disposable Flask + `memory://` PGlite | **PASSED** | Rejected with `409 Conflict` (`EMAIL_ALREADY_REGISTERED`), displayed inline under `owner_email` (`An account with this email address already exists.`), `0` partial DB rows added |
+| **Duplicate Organization Name Handling** | Direct POST → disposable Flask + `memory://` PGlite | **PASSED** | Distinct owner email with same organization name succeeded (`201 Created`) with automatic unique slug disambiguation (`indus-agro-feed-mills-2`) per multi-tenant design |
+| **Existing Login & Auth Flow Unaffected** | Fresh Playwright browser context (`/login`) + `test_auth.py` | **PASSED** | Newly registered owner signed in via `/login` and loaded `/admin` (`Admin Dashboard`); login/refresh/reset/revocation/rate-limit tests all passed |
+| **Production / Real Local DB Safety** | Real local PGlite (`:54329`) | **PASSED** | `organizations` count unchanged (`3` before → `3` after); zero rows created, modified, or deleted in real `.pgdata` |
+
+### 3. Remaining Limitations & Notes
+- **No CNIC Field on Organization Registration:** The organization registration form has no CNIC input (only Organization Name, Legal Entity Name, Registration/NTN Number, Country, Base Currency, Owner Full Name, Phone Number, Owner Work Email, Password, and Confirm Password), so no CNIC validation rule applies here.
+- **Duplicate Organization Name Policy:** By design (`_generate_unique_slug` in `provisioning_service.py`), two different tenants may register with the same display name and receive distinct unique slugs (`-2`, `-3`, …), while duplicate owner emails are strictly blocked (`409`).
+- **Low-Memory Dev Environment:** On an 8 GB host with ~1.1 GB free RAM, running a second full Next.js server inside `tools/verify_e2e.py` can time out during cold compilation; routing Playwright against the running frontend + disposable in-memory PostgreSQL/Flask verified the full browser-to-database registration flow in `18s`.
+- **Test JWT Key Warning:** `TestingConfig` uses a 24-byte dev/test HMAC secret (triggering PyJWT's `InsecureKeyLengthWarning` in pytest only); production enforces ≥32-byte secrets via `app/config.py`.
+
+---
+
+## Final VPS Compatibility & Zero-Redesign Readiness Audit
+
+**Audit Date:** 2026-12-10
+**Mode:** Audit & Testing Only (No application code, schema, auth, RLS, RBAC, or real business data modified)
+**Final Verdict:** **`VPS READY — CONFIGURATION ONLY`** *(all 3 minor blockers resolved & verified after approval; zero database redesign, zero auth rewrite, zero tenant security redesign, zero business logic rewrite)*
+**VPS Readiness Score:** **`94 / 100`** *(remaining 6 points are native PostgreSQL 16 / Linux `pg_dump` / Gunicorn smoke tests to run once the Ubuntu VPS is provisioned)*
+
+### 1. Host Environment Check (Honest `NOT TESTED` Boundary)
+- Checked host tools: `docker`, `postgres`, `psql`, `pg_dump`, `pg_restore`, `initdb`, `bash`, `openssl`, and WSL Linux distros are **NOT INSTALLED** on this Windows workstation.
+- Therefore, **native PostgreSQL 16 binary execution**, **live bash execution of `tools/vps/*.sh` (`pg_dump`/`pg_restore`/`openssl`)**, **Linux Gunicorn multi-worker runtime**, and **live PostgreSQL TLS/SSL handshake** are explicitly marked **`NOT TESTED`** (must be smoke-tested on the Ubuntu VPS during initial provisioning).
+
+### 2. Verified Tests Executed (Disposable `memory://` PostgreSQL — Real `.pgdata` Untouched)
+
+| Audit Phase | Result | Exact Evidence |
+|---|---|---|
+| **Full Backend Pytest Suite** (`pytest -q --tb=short` across all 22 test files) | **PASSED** | **`51 passed, 0 failed` in `52.14s`** (Auth, Organizations, Registration Validation, Districts/Branches, RBAC, Inventory, Production, Purchases, Sales, Accounting, Finance, AP/AR Invoices, Payroll, Accountant Isolation, SaaS Billing/Webhooks, Super Admin, Security, RLS) |
+| **Alembic Migration Round-Trip** (`upgrade head` → `downgrade 20261206_0006` → `upgrade head`) | **PASSED** | Cleanly upgraded from empty DB to `20261210_0007`, downgraded cleanly, re-upgraded to `20261210_0007` (**`360` indexes, `85` `FORCE RLS` tables, `95` policies**) |
+| **Non-Superuser Runtime Role (`database/vps/00_create_runtime_role.sql`)** | **PASSED** | Created `erp_app_login` (`NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS LOGIN`) with `erp_app_user` membership; verified fail-closed RLS (`0` rows on `organizations` without tenant context) |
+| **Connection Pooling & SSL Logic (`backend/app/config.py`)** | **PASSED** | Verified `StaticPool` for local `:54329`, `QueuePool` (`pool_size=10`, `max_overflow=20`, `pool_recycle=1800`) + `sslmode=require` in `production`, explicit URL `sslmode` respected, and `validate_production()` rejects `:54329` |
+| **SQL Compatibility Inspection (Phases 1–7 SQL)** | **PASSED** | 100% standard PostgreSQL (`plpgsql`, `gen_random_uuid()`, standard RLS, JSONB); zero proprietary Supabase-only or PGlite-only SQL |
+| **Native PostgreSQL 16 Binary / `pg_dump` / `pg_restore` / `openssl` / Linux Gunicorn** | **NOT TESTED** | Not installed on Windows host; statically audited instead |
+
+### 3. Classified Findings
+
+#### BLOCKER (3 Minor Fixes — ALL RESOLVED & VERIFIED)
+1. **CRLF Line Endings in `tools/vps/*.sh` — FIXED:** Converted `backup_db.sh`, `restore_db.sh`, and `pre_migration_backup.sh` to byte-exact LF (`\n`, `0` `\r` bytes verified) and added `.gitattributes` (`*.sh text eol=lf`).
+2. **Unescaped `%` in `backend/migrations/env.py` (line 22) — FIXED:** Escaped `%` via `db_url.replace("%", "%%")` and verified round-trip with percent-encoded password (`P%40ss%23Word`) in `AlembicConfig`.
+3. **Slight Table Over-Grant in `database/vps/00_create_runtime_role.sql` — FIXED:** Appended `REVOKE INSERT, UPDATE, DELETE ON TABLE public.permissions, public.alembic_version FROM erp_app_user;` and re-verified full role & RLS execution on disposable PostgreSQL.
+
+#### CONFIGURATION (Required Only When VPS Is Purchased — Zero Code Changes)
+- Install PostgreSQL 16, Nginx, Certbot TLS, Python venv, and Node.js on Ubuntu 22.04/24.04.
+- Populate `backend/.env` (`FLASK_ENV=production`, `DATABASE_URL` with `erp_app_login`, `JWT_SECRET_KEY`, `CORS_ALLOWED_ORIGINS`, `COOKIE_SECURE=true`, `DB_SSL_MODE`).
+- Run `alembic upgrade head`, `00_create_runtime_role.sql`, Gunicorn systemd service, and daily `backup_db.sh` cron job.
+- Execute a 5-minute smoke test of `backup_db.sh` + `restore_db.sh` on native PostgreSQL 16 once the VPS is live.
+
+#### OPTIONAL
+- Enable `pg_stat_statements` + `log_min_duration_statement` on VPS PostgreSQL 16.
+- Add external uptime monitoring on `GET /api/v1/health` and off-site `rclone`/`aws s3` upload via `OFFSITE_UPLOAD_CMD`.
+
+---
+
+## Windows Server VPS Deployment Readiness Audit
+
+**Audit & Implementation Date:** 2026-12-10
+**Target Platform:** Windows Server 2022 / 2025 + PostgreSQL 16 (Windows x64) + Waitress WSGI + Next.js Production + Windows Task Scheduler
+**Final Verdict:** **`WINDOWS VPS READY — CONFIGURATION ONLY`** *(zero database redesign, zero auth rewrite, zero RLS/RBAC changes, zero business logic changes; existing Linux `tools/vps/*.sh` scripts retained)*
+
+### 1. Windows Server Deliverables Implemented
+- **Waitress Production WSGI Server:** Added `waitress>=3.0.0` to `backend/requirements.txt` (retaining `gunicorn>=22.0.0` for Linux) and updated `backend/wsgi.py` to serve production traffic via `waitress.serve(app, host, port, threads, channel_timeout, ident="FeedMill-ERP")` while keeping local `:54329` dev behavior unchanged.
+- **Native Windows PowerShell VPS Toolkit (`tools/vps/windows/`):**
+  - `backup_db.ps1` — `pg_dump.exe -Fc -Z 9 --no-owner --no-privileges`, `pg_restore.exe --list` integrity check, optional native `.NET` AES-256-CBC (PBKDF2-SHA256, 200k iterations, zero `openssl` dependency), `Get-FileHash -Algorithm SHA256` sidecar, off-site upload hook, and daily retention cleanup.
+  - `restore_db.ps1` — SHA-256 checksum verification, AES-256 decryption, mandatory `-ConfirmTarget` safety switch, `pg_restore.exe --clean --if-exists --exit-on-error`, and post-restore table / `FORCE RLS` / policy verification via `psql.exe`.
+  - `pre_migration_backup.ps1` — Mandatory tagged `pre-migration` backup before `alembic upgrade head`.
+  - `register_tasks.ps1` — Registers Windows Task Scheduler jobs (`FeedMillERP-DailyBackup`, `FeedMillERP-BackendAPI`, `FeedMillERP-FrontendWeb`) with automatic restart on failure and boot startup.
+  - `WINDOWS_VPS_DEPLOY_GUIDE.md` — Complete Windows Server 2022/2025 deployment guide (PostgreSQL 16 Windows setup, PowerShell `psql.exe` role setup, `.env`, Waitress + Next.js auto-start / NSSM, Windows Firewall rules, Caddy/IIS automatic HTTPS reverse proxy, and Task Scheduler backup drills).
+
+### 2. Verification Results (Windows Host + Disposable `memory://` PostgreSQL — Real `.pgdata` Untouched)
+
+| Verification Check | Result | Observed Evidence |
+|---|---|---|
+| **Unix-Only Import Scan (`backend/app/`)** | **PASSED** | `0` Unix-only imports (`fcntl`, `pwd`, `grp`, `resource`, `os.fork`, `/tmp/`, `SIGUSR`) |
+| **Live Waitress Production Serving (`backend/wsgi.py`)** | **PASSED** | `FLASK_ENV=production` Waitress served live HTTP on Windows against disposable PostgreSQL: `GET /api/v1/health` → `200` (`Server=FeedMill-ERP`), `POST /api/v1/auth/register` → `201`, `POST /api/v1/auth/login` → `200`, `GET /api/v1/organizations/current` → `200` |
+| **PowerShell AST Syntax Validation (All 4 `.ps1` Scripts)** | **PASSED** | `0` parser errors across `backup_db.ps1`, `restore_db.ps1`, `pre_migration_backup.ps1`, `register_tasks.ps1` |
+| **Task Scheduler Registration Dry-Run (`register_tasks.ps1 -WhatIfOnly`)** | **PASSED** | All 3 scheduled tasks previewed cleanly with `-ExecutionPolicy Bypass` |
+| **AES-256 Encrypt/Decrypt & SHA-256 Round-Trip** | **PASSED** | Native `.NET` `Protect-BackupFileAes256` → `Unprotect-BackupFileAes256` matched original payload SHA-256 byte-for-byte |
+| **Frontend Next.js Production Compilation on Windows** | **PASSED (Compile)** | `next build` compiled cleanly in `38.3s` and passed ESLint/TypeScript validation (static export interrupted by host restart; temp build dir cleaned and `tsconfig.json` restored) |
+| **Native PostgreSQL 16 CLI (`pg_dump.exe`, `pg_restore.exe`, `psql.exe`)** | **NOT TESTED** | PostgreSQL 16 Windows binary is not installed on this dev PC; must be smoke-tested once on the Windows Server VPS |
+
+### 3. Manual Configuration Required When Purchasing Windows Server VPS
+- Install PostgreSQL 16 (Windows x64), Python 3.12+, Node.js 20/22 LTS, and Caddy (or IIS + ARR + Win-ACME) for HTTPS.
+- Run `alembic upgrade head` and `database\vps\00_create_runtime_role.sql` via `psql.exe`.
+- Create `backend\.env` (using `erp_app_login`, strong `JWT_SECRET_KEY`, `CORS_ALLOWED_ORIGINS`, `COOKIE_SECURE=true`) and `frontend\.env.local`.
+- Run `npm.cmd run build`, register startup/backup tasks via `register_tasks.ps1` (or NSSM), apply Windows Firewall rules (allow 80/443, block external 5432), and run one `backup_db.ps1` + `restore_db.ps1` smoke test on a disposable DB.

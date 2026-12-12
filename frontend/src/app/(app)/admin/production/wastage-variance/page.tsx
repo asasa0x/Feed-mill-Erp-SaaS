@@ -80,7 +80,7 @@ export default function WastageVariancePage() {
           Wastage &amp; Production Variance
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Log material/process wastage and monitor planned vs actual output variance, yield percentage, and variance flags without altering historical formulas.
+          Record production wastage and monitor yield and output variance across batches.
         </p>
       </div>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Building2, Plus, Power, UserCog, Users } from "lucide-react";
+import { Building2, Eye, EyeOff, Pencil, Plus, Power, RotateCcw, UserCog, Users } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { Branch, District, RoleSummary, UserProfile } from "@/lib/types";
@@ -15,6 +15,7 @@ export default function UsersPage() {
   const { notify } = useToast();
 
   const canCreate = hasPermission("user.create");
+  const canUpdate = hasPermission("user.update");
   const canDeactivate = hasPermission("user.deactivate");
   const canAssignBranches = hasPermission("branch_assignment.manage");
 
@@ -28,6 +29,8 @@ export default function UsersPage() {
   // Create user modal state
   const [createOpen, setCreateOpen] = useState(false);
   const [createSaving, setCreateSaving] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [createForm, setCreateForm] = useState({
     full_name: "",
     email: "",
@@ -37,6 +40,18 @@ export default function UsersPage() {
     role_code: "data_entry_operator",
     district_id: "",
     branch_ids: [] as string[],
+  });
+
+  // Edit user modal state
+  const [editTarget, setEditTarget] = useState<UserProfile | null>(null);
+  const [editSaving, setEditSaving] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    full_name: "",
+    phone: "",
+    job_title: "",
+    role_code: "",
+    district_id: "",
   });
 
   // Branch assignment modal state
@@ -94,6 +109,7 @@ export default function UsersPage() {
   });
 
   function openCreate() {
+    setCreateError(null);
     setCreateForm({
       full_name: "",
       email: "",
@@ -104,7 +120,61 @@ export default function UsersPage() {
       district_id: districts.find((d) => d.is_active)?.id || "",
       branch_ids: [],
     });
+    setShowCreatePassword(false);
     setCreateOpen(true);
+  }
+
+  function openEditUser(user: UserProfile) {
+    setEditError(null);
+    setEditTarget(user);
+    setEditForm({
+      full_name: user.full_name || "",
+      phone: user.phone || "",
+      job_title: user.job_title || "",
+      role_code: user.role?.code || "",
+      district_id: user.district_id || "",
+    });
+  }
+
+  async function handleUpdateUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editTarget) return;
+    setEditError(null);
+    setEditSaving(true);
+    try {
+      await apiRequest(`/api/v1/users/${editTarget.id}`, {
+        method: "PATCH",
+        body: {
+          full_name: editForm.full_name.trim(),
+          phone: editForm.phone.trim() || null,
+          job_title: editForm.job_title.trim() || null,
+          role_code: editTarget.role?.code === "company_owner" ? undefined : editForm.role_code || undefined,
+          district_id: editForm.role_code === "district_manager" ? editForm.district_id || null : null,
+        },
+      });
+      notify("success", `User "${editForm.full_name.trim()}" updated.`);
+      setEditTarget(null);
+      await loadAll();
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Failed to update user.";
+      setEditError(msg);
+      notify("error", msg);
+    } finally {
+      setEditSaving(false);
+    }
+  }
+
+  async function handleReactivateUser(user: UserProfile) {
+    try {
+      await apiRequest(`/api/v1/users/${user.id}`, {
+        method: "PATCH",
+        body: { is_active: true },
+      });
+      notify("success", `User "${user.full_name}" reactivated.`);
+      await loadAll();
+    } catch (err) {
+      notify("error", err instanceof ApiError ? err.message : "Unable to reactivate user.");
+    }
   }
 
   function openAssignBranches(user: UserProfile) {
@@ -118,32 +188,57 @@ export default function UsersPage() {
 
   async function handleCreateUser(e: React.FormEvent) {
     e.preventDefault();
+    setCreateError(null);
+
+    const trimmedName = createForm.full_name.trim();
+    const trimmedEmail = createForm.email.trim();
+    if (trimmedName.length < 2) {
+      setCreateError("Full Name must be at least 2 characters.");
+      return;
+    }
+    if (
+      createForm.password.length < 8 ||
+      !/[A-Za-z]/.test(createForm.password) ||
+      !/\d/.test(createForm.password)
+    ) {
+      setCreateError(
+        "Initial Password must be at least 8 characters and include at least one letter and one number."
+      );
+      return;
+    }
+
+    const isBranchScopedRole = [
+      "branch_manager",
+      "data_entry_operator",
+      "accountant",
+    ].includes(createForm.role_code);
+
     setCreateSaving(true);
     try {
       await apiRequest("/api/v1/users", {
         method: "POST",
         body: {
-          full_name: createForm.full_name.trim(),
-          email: createForm.email.trim(),
+          full_name: trimmedName,
+          email: trimmedEmail,
           password: createForm.password,
-          phone: createForm.phone.trim() || undefined,
-          job_title: createForm.job_title.trim() || undefined,
+          phone: createForm.phone.trim() || null,
+          job_title: createForm.job_title.trim() || null,
           role_code: createForm.role_code,
           district_id:
             createForm.role_code === "district_manager"
-              ? createForm.district_id || undefined
-              : undefined,
-          branch_ids: createForm.branch_ids,
+              ? createForm.district_id || null
+              : null,
+          branch_ids: isBranchScopedRole ? createForm.branch_ids : [],
         },
       });
-      notify("success", `User "${createForm.full_name}" created.`);
+      notify("success", `User "${trimmedName}" created.`);
       setCreateOpen(false);
       await loadAll();
     } catch (err) {
-      notify(
-        "error",
-        err instanceof ApiError ? err.message : "Failed to create user."
-      );
+      const msg =
+        err instanceof ApiError ? err.message : "Failed to create user.";
+      setCreateError(msg);
+      notify("error", msg);
     } finally {
       setCreateSaving(false);
     }
@@ -313,6 +408,16 @@ export default function UsersPage() {
                     </td>
                     <td data-label="Actions" className="px-4 py-3">
                       <div className="flex justify-end gap-2">
+                        {canUpdate && (
+                          <button
+                            type="button"
+                            onClick={() => openEditUser(u)}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                            Edit
+                          </button>
+                        )}
                         {canAssignBranches &&
                           u.role?.scope_level === "branch" && (
                             <button
@@ -324,6 +429,16 @@ export default function UsersPage() {
                               Branches
                             </button>
                           )}
+                        {canUpdate && !u.is_active && (
+                          <button
+                            type="button"
+                            onClick={() => void handleReactivateUser(u)}
+                            className="inline-flex min-h-9 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            Activate
+                          </button>
+                        )}
                         {canDeactivate &&
                           u.is_active &&
                           u.id !== session?.user.id &&
@@ -354,6 +469,14 @@ export default function UsersPage() {
         onClose={() => setCreateOpen(false)}
       >
         <form onSubmit={handleCreateUser} className="space-y-4">
+          {createError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800"
+            >
+              {createError}
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label
@@ -401,18 +524,38 @@ export default function UsersPage() {
               >
                 Initial Password <span className="text-red-600">*</span>
               </label>
-              <input
-                id="cu-pwd"
-                type="password"
-                required
-                minLength={8}
-                autoComplete="new-password"
-                value={createForm.password}
-                onChange={(e) =>
-                  setCreateForm({ ...createForm, password: e.target.value })
-                }
-                className="min-h-11 w-full rounded-lg border border-slate-300 px-3"
-              />
+              <div className="relative">
+                <input
+                  id="cu-pwd"
+                  type={showCreatePassword ? "text" : "password"}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={createForm.password}
+                  onChange={(e) =>
+                    setCreateForm({ ...createForm, password: e.target.value })
+                  }
+                  className="min-h-11 w-full rounded-lg border border-slate-300 pl-3 pr-11"
+                />
+                <button
+                  type="button"
+                  aria-pressed={showCreatePassword}
+                  aria-label={
+                    showCreatePassword ? "Hide password" : "Show password"
+                  }
+                  onClick={() => setShowCreatePassword((v) => !v)}
+                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  {showCreatePassword ? (
+                    <EyeOff className="h-4 w-4" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-4 w-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                Minimum 8 characters with at least one letter and one number.
+              </p>
             </div>
             <div>
               <label
@@ -436,6 +579,14 @@ export default function UsersPage() {
                   </option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label htmlFor="cu-phone" className="mb-1.5 block text-sm font-medium text-slate-700">Phone</label>
+              <input id="cu-phone" value={createForm.phone} onChange={(e) => setCreateForm({ ...createForm, phone: e.target.value })} placeholder="Optional phone" className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
+            </div>
+            <div>
+              <label htmlFor="cu-title" className="mb-1.5 block text-sm font-medium text-slate-700">Job Title</label>
+              <input id="cu-title" value={createForm.job_title} onChange={(e) => setCreateForm({ ...createForm, job_title: e.target.value })} placeholder="Optional job title" className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
             </div>
           </div>
 
@@ -527,6 +678,60 @@ export default function UsersPage() {
             >
               {createSaving ? "Creating..." : "Create User"}
             </button>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Edit User Modal */}
+      <ModalDialog
+        open={Boolean(editTarget)}
+        title={`Edit User — ${editTarget?.full_name || ""}`}
+        onClose={() => setEditTarget(null)}
+      >
+        <form onSubmit={handleUpdateUser} className="space-y-4">
+          {editError && (
+            <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800">
+              {editError}
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="eu-name" className="mb-1.5 block text-sm font-medium text-slate-700">Full Name *</label>
+              <input id="eu-name" required minLength={2} value={editForm.full_name} onChange={(e) => setEditForm({ ...editForm, full_name: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
+            </div>
+            <div>
+              <label htmlFor="eu-phone" className="mb-1.5 block text-sm font-medium text-slate-700">Phone</label>
+              <input id="eu-phone" value={editForm.phone} onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
+            </div>
+            <div>
+              <label htmlFor="eu-title" className="mb-1.5 block text-sm font-medium text-slate-700">Job Title</label>
+              <input id="eu-title" value={editForm.job_title} onChange={(e) => setEditForm({ ...editForm, job_title: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
+            </div>
+            {editTarget?.role?.code !== "company_owner" && (
+              <div>
+                <label htmlFor="eu-role" className="mb-1.5 block text-sm font-medium text-slate-700">Role</label>
+                <select id="eu-role" value={editForm.role_code} onChange={(e) => setEditForm({ ...editForm, role_code: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
+                  {assignableRoles.map((r) => (
+                    <option key={r.id} value={r.code}>{r.name}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          {editForm.role_code === "district_manager" && (
+            <div>
+              <label htmlFor="eu-dist" className="mb-1.5 block text-sm font-medium text-slate-700">Assigned District *</label>
+              <select id="eu-dist" required value={editForm.district_id} onChange={(e) => setEditForm({ ...editForm, district_id: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3">
+                <option value="">Select district...</option>
+                {districts.filter((d) => d.is_active).map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.code})</option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="flex justify-end gap-3 pt-2">
+            <button type="button" onClick={() => setEditTarget(null)} className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" disabled={editSaving} className="min-h-11 rounded-lg bg-emerald-800 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-60">{editSaving ? "Saving..." : "Save Changes"}</button>
           </div>
         </form>
       </ModalDialog>

@@ -34,7 +34,7 @@ from app.services.billing_service import (
     refund_payment_transaction,
 )
 from app.services.payment_gateway import PaymentGatewayError, get_payment_provider
-from app.services.pdf_service import generate_order_pdf
+from app.services.pdf_service import generate_styled_invoice_pdf
 from app.services.subscription_service import (
     SubscriptionError,
     apply_plan_change,
@@ -273,18 +273,59 @@ def download_subscription_invoice_pdf(invoice_id: UUID):
     if inv is None:
         return api_error("INVOICE_NOT_FOUND", "Subscription invoice not found.", 404)
     org = db.session.execute(select(Organization).where(Organization.id == ctx.organization_id)).scalar_one()
-    pdf_bytes = generate_order_pdf(
-        title=f"SAAS SUBSCRIPTION INVOICE — {inv.invoice_number}",
-        header_lines=[
-            f"Organization: {org.name}   Tax ID: {org.tax_id or '-'}",
-            f"Invoice Date: {inv.invoice_date}   Due Date: {inv.due_date}   Status: {inv.status.upper()}",
-            f"Billing Period: {inv.billing_period_start} to {inv.billing_period_end}",
+    org_to_lines = [org.name]
+    if org.legal_name and org.legal_name.strip().lower() != org.name.strip().lower():
+        org_to_lines.append(org.legal_name)
+    if org.address:
+        org_to_lines.append(org.address)
+    if org.tax_id:
+        org_to_lines.append(f"Tax / NTN: {org.tax_id}")
+    if org.contact_email:
+        org_to_lines.append(org.contact_email)
+    if org.contact_phone:
+        org_to_lines.append(org.contact_phone)
+
+    pdf_bytes = generate_styled_invoice_pdf(
+        document_title="FeedMill ERP Subscription Invoice",
+        brand_name="FeedMill ERP",
+        billed_by_lines=[
+            "FeedMill ERP SaaS Platform",
+            "Multi-Branch Feed Mill ERP Billing",
+            f"Tenant Currency: {inv.currency}",
         ],
-        table_headers=["Plan", "Cycle", "Subtotal", "Discount", "Tax", "Total"],
-        rows=[[inv.plan_name_snapshot, inv.billing_cycle.upper(), str(inv.subtotal), str(inv.discount_amount), str(inv.tax_amount), f"{inv.currency} {inv.total_amount}"]],
-        footer_lines=[
-            f"PAID: {inv.currency} {inv.paid_amount}   |   BALANCE DUE: {inv.currency} {inv.balance_due}",
-            "FeedMill ERP SaaS Platform Billing",
+        billed_to_lines=org_to_lines,
+        meta_rows=[
+            ("Invoice No", inv.invoice_number),
+            ("Date", inv.invoice_date.isoformat()),
+            ("Due Date", inv.due_date.isoformat()),
+            ("Status", inv.status.upper()),
+        ],
+        items=[
+            {
+                "description": f"{inv.plan_name_snapshot} ({inv.billing_period_start} to {inv.billing_period_end})",
+                "unit": inv.billing_cycle.upper(),
+                "unit_price": inv.subtotal,
+                "quantity": 1,
+                "line_total": inv.subtotal,
+            }
+        ],
+        currency=inv.currency,
+        subtotal=inv.subtotal,
+        discount_amount=inv.discount_amount,
+        tax_amount=inv.tax_amount,
+        total_amount=inv.total_amount,
+        paid_amount=inv.paid_amount,
+        balance_due=inv.balance_due,
+        bank_rows=[
+            ("Billing Platform", "FeedMill ERP SaaS"),
+            ("Subscriber", org.legal_name or org.name),
+            ("Billing Cycle", inv.billing_cycle.title()),
+            ("Period", f"{inv.billing_period_start} to {inv.billing_period_end}"),
+        ],
+        payment_rows=[
+            ("Payment Status", inv.status.upper()),
+            ("Paid / Balance", f"{inv.currency} {inv.paid_amount} Paid  |  {inv.currency} {inv.balance_due} Due"),
+            ("Gateway", "Online Subscription Billing Portal"),
         ],
     )
     return Response(
@@ -403,16 +444,56 @@ def download_payment_receipt_pdf(payment_id: UUID):
     if tx is None:
         return api_error("PAYMENT_NOT_FOUND", "Payment receipt not found.", 404)
     org = db.session.execute(select(Organization).where(Organization.id == ctx.organization_id)).scalar_one()
-    pdf_bytes = generate_order_pdf(
-        title=f"PAYMENT RECEIPT — {tx.receipt_number or tx.checkout_session_id}",
-        header_lines=[
-            f"Organization: {org.name}",
-            f"Provider: {tx.provider.upper()} ({tx.provider_mode.upper()})   Status: {tx.status.upper()}",
-            f"Verified At: {tx.verified_at.isoformat() if tx.verified_at else 'Pending'}",
+    org_to_lines = [org.name]
+    if org.legal_name and org.legal_name.strip().lower() != org.name.strip().lower():
+        org_to_lines.append(org.legal_name)
+    if org.address:
+        org_to_lines.append(org.address)
+    if org.tax_id:
+        org_to_lines.append(f"Tax / NTN: {org.tax_id}")
+    if org.contact_email:
+        org_to_lines.append(org.contact_email)
+
+    pdf_bytes = generate_styled_invoice_pdf(
+        document_title="FeedMill ERP — Payment Receipt",
+        brand_name="FeedMill ERP",
+        billed_by_lines=[
+            "FeedMill ERP SaaS Platform",
+            "Multi-Branch Feed Mill ERP Billing",
         ],
-        table_headers=["Receipt #", "Provider Ref", "Method", "Amount"],
-        rows=[[tx.receipt_number or "-", tx.provider_payment_id or "-", tx.payment_method_summary or "-", f"{tx.currency} {tx.amount}"]],
-        footer_lines=["Thank you for subscribing to FeedMill ERP SaaS."],
+        billed_to_lines=org_to_lines,
+        meta_rows=[
+            ("Receipt No", tx.receipt_number or tx.checkout_session_id[:18]),
+            ("Date", (tx.verified_at or tx.created_at).date().isoformat() if (tx.verified_at or tx.created_at) else "-"),
+            ("Provider", f"{tx.provider.upper()} ({tx.provider_mode.upper()})"),
+            ("Status", tx.status.upper()),
+        ],
+        items=[
+            {
+                "description": f"Subscription Payment ({tx.payment_method_summary or tx.provider.upper()})",
+                "unit": tx.currency,
+                "unit_price": tx.amount,
+                "quantity": 1,
+                "line_total": tx.amount,
+            }
+        ],
+        currency=tx.currency,
+        subtotal=tx.amount,
+        tax_amount=0,
+        total_amount=tx.amount,
+        paid_amount=tx.amount,
+        balance_due=0,
+        bank_rows=[
+            ("Billing Platform", "FeedMill ERP SaaS"),
+            ("Subscriber", org.legal_name or org.name),
+            ("Gateway Provider", f"{tx.provider.upper()} ({tx.provider_mode.upper()})"),
+            ("Provider Ref", tx.provider_payment_id or tx.checkout_session_id),
+        ],
+        payment_rows=[
+            ("Payment Status", tx.status.upper()),
+            ("Payment Method", tx.payment_method_summary or tx.provider.upper()),
+            ("Verified At", tx.verified_at.isoformat() if tx.verified_at else "Pending"),
+        ],
     )
     return Response(
         pdf_bytes,

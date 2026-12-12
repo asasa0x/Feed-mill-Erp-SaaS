@@ -150,10 +150,10 @@ export default function StockAdjustmentsPage() {
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
           <SlidersHorizontal className="h-6 w-6 text-emerald-800" aria-hidden="true" />
-          Controlled Stock Adjustments
+          Stock Adjustments
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Every adjustment preserves previous, delta, and new stock quantities. Posted adjustments cannot be deleted—use reversals for corrections.
+          Adjust stock quantities with full audit history. Posted adjustments can be corrected via reversal.
         </p>
       </div>
 
@@ -399,7 +399,7 @@ export default function StockAdjustmentsPage() {
       <ConfirmDialog
         open={Boolean(reverseTarget)}
         title="Reverse posted adjustment?"
-        description={`Creates an immutable compensating reversal transaction for ${reverseTarget?.reference_number}.`}
+        description={`This will post a reversal entry for ${reverseTarget?.reference_number} and restore the previous stock balance.`}
         confirmLabel="Post Reversal"
         destructive
         busy={busy}

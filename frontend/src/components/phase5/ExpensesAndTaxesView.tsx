@@ -47,13 +47,13 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
   const [taxCode, setTaxCode] = useState("");
   const [taxName, setTaxName] = useState("");
   const [taxType, setTaxType] = useState<"gst" | "sales_tax" | "purchase_tax" | "withholding" | "vat" | "other">("gst");
-  const [taxPct, setTaxPct] = useState("10");
+  const [taxPct, setTaxPct] = useState("");
 
   // Fiscal year form
-  const [fyName, setFyName] = useState("FY 2026");
-  const [fyCode, setFyCode] = useState("FY2026");
-  const [fyStart, setFyStart] = useState("2026-01-01");
-  const [fyEnd, setFyEnd] = useState("2026-12-31");
+  const [fyName, setFyName] = useState("");
+  const [fyCode, setFyCode] = useState("");
+  const [fyStart, setFyStart] = useState("");
+  const [fyEnd, setFyEnd] = useState("");
 
   const load = useCallback(async () => {
     setError(null);
@@ -139,12 +139,48 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
 
   const expenseAction = async (id: string, action: "approve" | "post") => {
     setError(null);
+    setNotice(null);
     try {
-      await apiRequest(`/api/v1/finance/expenses/${id}/${action}`, { method: "POST", body: {} });
+      const body: Record<string, string> = {};
+      if (action === "post") {
+        const exp = expenses.find((x) => x.id === id);
+        if (!exp?.cash_bank_account_id) {
+          const fallbackCba = expCbaId || cbAccounts[0]?.id;
+          if (fallbackCba) body.cash_bank_account_id = fallbackCba;
+        }
+      }
+      await apiRequest(`/api/v1/finance/expenses/${id}/${action}`, { method: "POST", body });
       setNotice(`Expense ${action} succeeded.`);
       await load();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : `Failed to ${action} expense.`);
+    }
+  };
+
+  const toggleTaxActive = async (t: TaxRate) => {
+    setError(null);
+    try {
+      await apiRequest(`/api/v1/accounting/tax-rates/${t.id}`, {
+        method: "PATCH",
+        body: { is_active: !t.is_active },
+      });
+      setNotice(`Tax rate ${t.code} ${t.is_active ? "deactivated" : "activated"}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to update tax rate.");
+    }
+  };
+
+  const closeFiscalYear = async (fyId: string, fyNameLabel: string) => {
+    if (!window.confirm(`Close fiscal year "${fyNameLabel}" and transfer net profit/loss to Retained Earnings?`)) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/v1/accounting/fiscal-years/${fyId}/close`, { method: "POST", body: {} });
+      setNotice(`Fiscal year "${fyNameLabel}" closed.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to close fiscal year.");
     }
   };
 
@@ -218,8 +254,8 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
               <div className="grid gap-2 sm:grid-cols-3">
                 <input required value={catCode} onChange={(e) => setCatCode(e.target.value)} placeholder="Code *" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
                 <input required value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="Category Name *" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-                <select value={catGlId} onChange={(e) => setCatGlId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
-                  <option value="">Default Expense GL</option>
+                <select required value={catGlId} onChange={(e) => setCatGlId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                  <option value="">Default Expense GL *</option>
                   {glAccounts.filter((a) => a.category === "expenses").map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
                 </select>
               </div>
@@ -303,10 +339,10 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
           <Percent className="h-6 w-6 text-emerald-700" />
-          Tax Management, Fiscal Periods & GL Mappings
+          Taxes, Fiscal Periods &amp; Account Mappings
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Organization-configurable tax rates, fiscal year period locks, and inventory/production/payroll accounting mappings.
+          Configure tax rates, fiscal years, accounting period locks, and default ledger account mappings.
         </p>
       </div>
 
@@ -340,7 +376,14 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
                   <span className="font-mono text-xs font-bold">{t.code}</span> — {t.name}
                   <span className="ml-2 text-xs uppercase text-slate-500">({t.tax_type})</span>
                 </div>
-                <span className="font-mono font-bold text-emerald-800">{Number(t.rate_percent).toFixed(2)}%</span>
+                <div className="flex items-center gap-3">
+                  <span className="font-mono font-bold text-emerald-800">{Number(t.rate_percent).toFixed(2)}%</span>
+                  {canTaxManage && (
+                    <button type="button" onClick={() => void toggleTaxActive(t)} className={`text-xs font-semibold hover:underline ${t.is_active ? "text-red-700" : "text-emerald-700"}`}>
+                      {t.is_active ? "Disable" : "Enable"}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -360,9 +403,14 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
           )}
           {fiscalYears.map((fy) => (
             <div key={fy.id} className="rounded-lg border border-slate-200 p-3">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-900">{fy.name} ({fy.start_date} → {fy.end_date})</span>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold uppercase">{fy.status}</span>
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold uppercase">{fy.status}</span>
+                  {canPeriodManage && fy.status === "open" && (
+                    <button type="button" onClick={() => void closeFiscalYear(fy.id, fy.name)} className="text-xs font-semibold text-red-700 hover:underline">Close Year</button>
+                  )}
+                </div>
               </div>
               <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {(fy.periods || []).map((p) => (
@@ -385,8 +433,8 @@ export function ExpensesAndTaxesView({ mode }: { mode: "expenses" | "taxes" }) {
 
       {/* Configured Accounting Mappings */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="mb-3 text-base font-bold text-slate-900">Inventory, Production, Commercial & Payroll GL Mappings ({mappings.length})</h2>
-        {mappings.length === 0 ? <p className="text-sm text-slate-500">No mappings configured yet. Apply the Feed Mill COA template or configure mappings via API.</p> : (
+        <h2 className="mb-3 text-base font-bold text-slate-900">Default Ledger Account Mappings ({mappings.length})</h2>
+        {mappings.length === 0 ? <p className="text-sm text-slate-500">No account mappings configured yet. Load the default accounts in Accounting → Chart of Accounts to populate standard ledger mappings.</p> : (
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {mappings.map((m) => (
               <div key={m.id} className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs">

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Eye, Plus, Power, Search, Truck } from "lucide-react";
+import { Eye, Pencil, Plus, Power, Search, Truck } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { PaginationMeta, Supplier } from "@/lib/commercial-types";
@@ -22,6 +22,7 @@ export default function SuppliersPage() {
   const [category, setCategory] = useState("");
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
@@ -60,27 +61,49 @@ export default function SuppliersPage() {
     void loadData();
   }, [loadData]);
 
+  function openEdit(s: Supplier) {
+    setEditingId(s.id);
+    setForm({
+      company_name: s.company_name || "",
+      supplier_code: s.supplier_code || "",
+      contact_person: s.contact_person || "",
+      phone: s.phone || "",
+      email: s.email || "",
+      city: s.city || "",
+      ntn_number: s.ntn_number || "",
+      registration_number: s.registration_number || "",
+      category: s.category || "raw_materials",
+      payment_terms_days: String(s.payment_terms_days ?? 0),
+      address: s.address || "",
+    });
+    setModalOpen(true);
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     try {
-      await apiRequest("/api/v1/suppliers", {
-        method: "POST",
-        body: {
-          company_name: form.company_name.trim(),
-          supplier_code: form.supplier_code.trim() || undefined,
-          contact_person: form.contact_person.trim() || undefined,
-          phone: form.phone.trim() || undefined,
-          email: form.email.trim() || undefined,
-          city: form.city.trim() || undefined,
-          ntn_number: form.ntn_number.trim() || undefined,
-          registration_number: form.registration_number.trim() || undefined,
-          category: form.category,
-          payment_terms_days: Number(form.payment_terms_days || 0),
-          address: form.address.trim() || undefined,
-        },
-      });
-      notify("success", `Supplier "${form.company_name}" registered.`);
+      const payload = {
+        company_name: form.company_name.trim(),
+        supplier_code: form.supplier_code.trim() || undefined,
+        contact_person: form.contact_person.trim() || undefined,
+        phone: form.phone.trim() || undefined,
+        email: form.email.trim() || undefined,
+        city: form.city.trim() || undefined,
+        ntn_number: form.ntn_number.trim() || undefined,
+        registration_number: form.registration_number.trim() || undefined,
+        category: form.category,
+        payment_terms_days: Number(form.payment_terms_days || 0),
+        address: form.address.trim() || undefined,
+      };
+      if (editingId) {
+        await apiRequest(`/api/v1/suppliers/${editingId}`, { method: "PATCH", body: payload });
+        notify("success", `Supplier "${form.company_name}" updated.`);
+      } else {
+        await apiRequest("/api/v1/suppliers", { method: "POST", body: payload });
+        notify("success", `Supplier "${form.company_name}" registered.`);
+      }
+      setEditingId(null);
       setModalOpen(false);
       await loadData();
     } catch (err) {
@@ -205,9 +228,14 @@ export default function SuppliersPage() {
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" /> Details
                         </Link>
                         {canManage && (
-                          <button type="button" onClick={() => void toggleStatus(s)} className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
-                            <Power className="h-3.5 w-3.5" aria-hidden="true" /> {s.is_active ? "Deactivate" : "Activate"}
-                          </button>
+                          <>
+                            <button type="button" onClick={() => openEdit(s)} className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+                            </button>
+                            <button type="button" onClick={() => void toggleStatus(s)} className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
+                              <Power className="h-3.5 w-3.5" aria-hidden="true" /> {s.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -221,14 +249,14 @@ export default function SuppliersPage() {
           <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs">
             <span>Page {pagination.page} of {pagination.total_pages} ({pagination.total} total)</span>
             <div className="flex gap-2">
-              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-40">Prev</button>
+              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button>
               <button type="button" disabled={page >= pagination.total_pages} onClick={() => setPage(page + 1)} className="rounded border px-3 py-1 disabled:opacity-40">Next</button>
             </div>
           </div>
         )}
       </div>
 
-      <ModalDialog open={modalOpen} title="Register Supplier" onClose={() => setModalOpen(false)}>
+      <ModalDialog open={modalOpen} title={editingId ? "Edit Supplier" : "Register Supplier"} onClose={() => { setEditingId(null); setModalOpen(false); }}>
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
@@ -254,8 +282,21 @@ export default function SuppliersPage() {
                 <option value="packaging">Packaging</option>
                 <option value="premix_additives">Premix &amp; Additives</option>
                 <option value="logistics">Logistics</option>
+                <option value="equipment">Equipment</option>
                 <option value="general">General</option>
               </select>
+            </div>
+            <div>
+              <label htmlFor="sup-email" className="mb-1 block text-sm font-medium text-slate-700">Email</label>
+              <input id="sup-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
+            </div>
+            <div>
+              <label htmlFor="sup-city" className="mb-1 block text-sm font-medium text-slate-700">City</label>
+              <input id="sup-city" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="sup-addr" className="mb-1 block text-sm font-medium text-slate-700">Address</label>
+              <input id="sup-addr" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
             </div>
           </div>
           <div className="flex justify-end gap-3">

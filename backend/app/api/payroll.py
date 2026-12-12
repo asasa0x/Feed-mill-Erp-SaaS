@@ -7,7 +7,7 @@ from flask import Blueprint, Response, g, jsonify, request
 from sqlalchemy import false, select
 
 from app.api.financial_reports import _csv_response, _pdf_response
-from app.api.helpers import api_error, parse_json_payload
+from app.api.helpers import api_error, parse_json_payload, parse_uuid
 from app.extensions import db
 from app.models.accounting import (
     CashBankAccount,
@@ -81,16 +81,37 @@ def _hydrate_runs(ctx: AuthContext, runs: list[PayrollRun], *, include_items: bo
 # ============================================================================
 
 
+def _apply_payroll_branch_scope(stmt, branch_col, ctx: AuthContext):
+    if ctx.scope_level == "district" and ctx.district_id:
+        dist_branches = select(Branch.id).where(
+            Branch.organization_id == ctx.organization_id,
+            Branch.district_id == ctx.district_id,
+        )
+        return stmt.where(branch_col.in_(dist_branches))
+    if ctx.scope_level == "branch":
+        return stmt.where(branch_col.in_(ctx.branch_ids) if ctx.branch_ids else false())
+    return stmt
+
+
 @payroll_bp.get("/employees")
 @require_any_permission("payroll.employees.view", "payroll.employees.manage", "accountant.payroll.manage")
 def list_employees():
     ctx: AuthContext = g.auth
-    stmt = select(Employee).where(Employee.organization_id == ctx.organization_id)
-    if ctx.scope_level == "branch":
-        stmt = stmt.where(Employee.branch_id.in_(ctx.branch_ids))
-    branch_id = request.args.get("branch_id")
-    if branch_id:
-        stmt = stmt.where(Employee.branch_id == UUID(branch_id))
+    stmt = _apply_payroll_branch_scope(
+        select(Employee).where(Employee.organization_id == ctx.organization_id),
+        Employee.branch_id,
+        ctx,
+    )
+    branch_id_str = request.args.get("branch_id")
+    if branch_id_str:
+        bid = parse_uuid(branch_id_str)
+        if bid is None:
+            return api_error("INVALID_UUID", "Invalid branch_id.", 400)
+        try:
+            ensure_branch_authorized(ctx, bid)
+        except InventoryError as exc:
+            return api_error(exc.code, exc.message, exc.status_code)
+        stmt = stmt.where(Employee.branch_id == bid)
     status = (request.args.get("status") or "").strip().lower()
     if status:
         stmt = stmt.where(Employee.employment_status == status)
@@ -163,6 +184,10 @@ def update_employee(employee_id: UUID):
     emp = db.session.execute(select(Employee).where(Employee.id == employee_id, Employee.organization_id == ctx.organization_id)).scalar_one_or_none()
     if emp is None:
         return api_error("EMPLOYEE_NOT_FOUND", "Employee not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, emp.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
     if payload.branch_id is not None:
         try:
             ensure_branch_authorized(ctx, payload.branch_id)
@@ -173,8 +198,142 @@ def update_employee(employee_id: UUID):
         val = getattr(payload, fld)
         if val is not None:
             setattr(emp, fld, val.strip() if isinstance(val, str) else val)
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=emp.branch_id,
+        action="payroll.employee_updated",
+        resource_type="employee",
+        resource_id=emp.id,
+        details={"employee_code": emp.employee_code, "employment_status": emp.employment_status},
+    )
     db.session.commit()
     return jsonify({"employee": emp.to_dict(include_bank=_can_view_salaries(ctx))}), 200
+
+
+@payroll_bp.post("/employees/<uuid:employee_id>/deactivate")
+@require_any_permission("payroll.employees.manage", "accountant.payroll.manage")
+def deactivate_employee(employee_id: UUID):
+    ctx: AuthContext = g.auth
+    emp = db.session.execute(
+        select(Employee).where(Employee.id == employee_id, Employee.organization_id == ctx.organization_id)
+    ).scalar_one_or_none()
+    if emp is None:
+        return api_error("EMPLOYEE_NOT_FOUND", "Employee not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, emp.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
+    emp.employment_status = "terminated"
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=emp.branch_id,
+        action="payroll.employee_deactivated",
+        resource_type="employee",
+        resource_id=emp.id,
+        details={"employee_code": emp.employee_code, "full_name": emp.full_name},
+    )
+    db.session.commit()
+    return jsonify({"employee": emp.to_dict(include_bank=_can_view_salaries(ctx))}), 200
+
+
+@payroll_bp.post("/employees/<uuid:employee_id>/activate")
+@require_any_permission("payroll.employees.manage", "accountant.payroll.manage")
+def activate_employee(employee_id: UUID):
+    ctx: AuthContext = g.auth
+    emp = db.session.execute(
+        select(Employee).where(Employee.id == employee_id, Employee.organization_id == ctx.organization_id)
+    ).scalar_one_or_none()
+    if emp is None:
+        return api_error("EMPLOYEE_NOT_FOUND", "Employee not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, emp.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
+    emp.employment_status = "active"
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=emp.branch_id,
+        action="payroll.employee_activated",
+        resource_type="employee",
+        resource_id=emp.id,
+        details={"employee_code": emp.employee_code, "full_name": emp.full_name},
+    )
+    db.session.commit()
+    return jsonify({"employee": emp.to_dict(include_bank=_can_view_salaries(ctx))}), 200
+
+
+@payroll_bp.delete("/employees/<uuid:employee_id>")
+@require_any_permission("payroll.employees.manage", "accountant.payroll.manage")
+def delete_employee(employee_id: UUID):
+    ctx: AuthContext = g.auth
+    emp = db.session.execute(
+        select(Employee).where(Employee.id == employee_id, Employee.organization_id == ctx.organization_id)
+    ).scalar_one_or_none()
+    if emp is None:
+        return api_error("EMPLOYEE_NOT_FOUND", "Employee not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, emp.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
+
+    has_run_item = db.session.execute(
+        select(PayrollRunItem.id)
+        .where(
+            PayrollRunItem.organization_id == ctx.organization_id,
+            PayrollRunItem.employee_id == emp.id,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    has_payment = db.session.execute(
+        select(PayrollPayment.id)
+        .where(
+            PayrollPayment.organization_id == ctx.organization_id,
+            PayrollPayment.employee_id == emp.id,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if has_run_item is not None or has_payment is not None:
+        return api_error(
+            "EMPLOYEE_HAS_PAYROLL_HISTORY",
+            "Cannot delete an employee with existing payroll runs or payments. Deactivate the employee instead to preserve financial audit records.",
+            409,
+        )
+
+    structures = db.session.execute(
+        select(EmployeeSalaryStructure).where(
+            EmployeeSalaryStructure.organization_id == ctx.organization_id,
+            EmployeeSalaryStructure.employee_id == emp.id,
+        )
+    ).scalars().all()
+    for st in structures:
+        st_items = db.session.execute(
+            select(EmployeeSalaryStructureItem).where(
+                EmployeeSalaryStructureItem.organization_id == ctx.organization_id,
+                EmployeeSalaryStructureItem.salary_structure_id == st.id,
+            )
+        ).scalars().all()
+        for sit in st_items:
+            db.session.delete(sit)
+        db.session.delete(st)
+
+    emp_code = emp.employee_code
+    emp_name = emp.full_name
+    emp_branch_id = emp.branch_id
+    db.session.delete(emp)
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=emp_branch_id,
+        action="payroll.employee_deleted",
+        resource_type="employee",
+        resource_id=employee_id,
+        details={"employee_code": emp_code, "full_name": emp_name},
+    )
+    db.session.commit()
+    return jsonify({"deleted": True, "employee_id": str(employee_id)}), 200
 
 
 # ============================================================================
@@ -221,12 +380,17 @@ def create_salary_component():
 @require_any_permission("payroll.salaries.view", "accountant.payroll.salaries.view")
 def list_salary_structures():
     ctx: AuthContext = g.auth
-    stmt = select(EmployeeSalaryStructure).where(EmployeeSalaryStructure.organization_id == ctx.organization_id)
-    if ctx.scope_level == "branch":
-        stmt = stmt.where(EmployeeSalaryStructure.branch_id.in_(ctx.branch_ids))
-    emp_id = request.args.get("employee_id")
-    if emp_id:
-        stmt = stmt.where(EmployeeSalaryStructure.employee_id == UUID(emp_id))
+    stmt = _apply_payroll_branch_scope(
+        select(EmployeeSalaryStructure).where(EmployeeSalaryStructure.organization_id == ctx.organization_id),
+        EmployeeSalaryStructure.branch_id,
+        ctx,
+    )
+    emp_id_str = request.args.get("employee_id")
+    if emp_id_str:
+        eid = parse_uuid(emp_id_str)
+        if eid is None:
+            return api_error("INVALID_UUID", "Invalid employee_id.", 400)
+        stmt = stmt.where(EmployeeSalaryStructure.employee_id == eid)
     rows = db.session.execute(stmt.order_by(EmployeeSalaryStructure.effective_from.desc())).scalars().all()
     emp_map = {e.id: e for e in db.session.execute(select(Employee).where(Employee.organization_id == ctx.organization_id)).scalars().all()}
     comp_map = {c.id: c for c in db.session.execute(select(SalaryComponent).where(SalaryComponent.organization_id == ctx.organization_id)).scalars().all()}
@@ -280,12 +444,21 @@ def api_create_salary_structure():
 @require_any_permission("payroll.salaries.view", "payroll.runs.manage", "payroll.runs.approve", "accountant.payroll.salaries.view", "accountant.payroll.manage", "accountant.payroll.approve")
 def list_payroll_runs():
     ctx: AuthContext = g.auth
-    stmt = select(PayrollRun).where(PayrollRun.organization_id == ctx.organization_id)
-    if ctx.scope_level == "branch":
-        stmt = stmt.where(PayrollRun.branch_id.in_(ctx.branch_ids))
-    branch_id = request.args.get("branch_id")
-    if branch_id:
-        stmt = stmt.where(PayrollRun.branch_id == UUID(branch_id))
+    stmt = _apply_payroll_branch_scope(
+        select(PayrollRun).where(PayrollRun.organization_id == ctx.organization_id),
+        PayrollRun.branch_id,
+        ctx,
+    )
+    branch_id_str = request.args.get("branch_id")
+    if branch_id_str:
+        bid = parse_uuid(branch_id_str)
+        if bid is None:
+            return api_error("INVALID_UUID", "Invalid branch_id.", 400)
+        try:
+            ensure_branch_authorized(ctx, bid)
+        except InventoryError as exc:
+            return api_error(exc.code, exc.message, exc.status_code)
+        stmt = stmt.where(PayrollRun.branch_id == bid)
     runs = db.session.execute(stmt.order_by(PayrollRun.period_year.desc(), PayrollRun.period_month.desc())).scalars().all()
     return jsonify({"runs": _hydrate_runs(ctx, runs, include_items=_can_view_salaries(ctx))}), 200
 
@@ -317,6 +490,10 @@ def submit_payroll_run(run_id: UUID):
     run = db.session.execute(select(PayrollRun).where(PayrollRun.id == run_id, PayrollRun.organization_id == ctx.organization_id)).scalar_one_or_none()
     if run is None:
         return api_error("PAYROLL_RUN_NOT_FOUND", "Payroll run not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, run.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
     if run.status not in ("draft", "calculated"):
         return api_error("INVALID_STATUS", "Only draft or calculated payroll runs can be submitted for approval.", 400)
     run.status = "pending_approval"
@@ -331,6 +508,10 @@ def approve_payroll_run(run_id: UUID):
     run = db.session.execute(select(PayrollRun).where(PayrollRun.id == run_id, PayrollRun.organization_id == ctx.organization_id)).scalar_one_or_none()
     if run is None:
         return api_error("PAYROLL_RUN_NOT_FOUND", "Payroll run not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, run.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
     if run.status not in ("calculated", "pending_approval"):
         return api_error("INVALID_STATUS", f"Cannot approve payroll run in '{run.status}' status.", 400)
     run.status = "approved"
@@ -357,8 +538,12 @@ def api_post_payroll_run(run_id: UUID):
     if run is None:
         return api_error("PAYROLL_RUN_NOT_FOUND", "Payroll run not found.", 404)
     try:
+        ensure_branch_authorized(ctx, run.branch_id)
         post_payroll_run_to_gl(ctx, run)
         db.session.commit()
+    except InventoryError as exc:
+        db.session.rollback()
+        return api_error(exc.code, exc.message, exc.status_code)
     except AccountingError as exc:
         db.session.rollback()
         return api_error(exc.code, exc.message, exc.status_code)
@@ -376,8 +561,12 @@ def api_pay_payroll_run(run_id: UUID):
     if run is None:
         return api_error("PAYROLL_RUN_NOT_FOUND", "Payroll run not found.", 404)
     try:
+        ensure_branch_authorized(ctx, run.branch_id)
         pay = record_payroll_payment(ctx, run, payload.model_dump())
         db.session.commit()
+    except InventoryError as exc:
+        db.session.rollback()
+        return api_error(exc.code, exc.message, exc.status_code)
     except AccountingError as exc:
         db.session.rollback()
         return api_error(exc.code, exc.message, exc.status_code)
@@ -388,9 +577,11 @@ def api_pay_payroll_run(run_id: UUID):
 @require_any_permission("payroll.salaries.view", "payroll.payments.manage", "accountant.payroll.salaries.view", "accountant.payroll.manage")
 def list_payroll_payments():
     ctx: AuthContext = g.auth
-    stmt = select(PayrollPayment).where(PayrollPayment.organization_id == ctx.organization_id)
-    if ctx.scope_level == "branch":
-        stmt = stmt.where(PayrollPayment.branch_id.in_(ctx.branch_ids))
+    stmt = _apply_payroll_branch_scope(
+        select(PayrollPayment).where(PayrollPayment.organization_id == ctx.organization_id),
+        PayrollPayment.branch_id,
+        ctx,
+    )
     rows = db.session.execute(stmt.order_by(PayrollPayment.payment_date.desc()).limit(200)).scalars().all()
     emp_map = {e.id: e.full_name for e in db.session.execute(select(Employee).where(Employee.organization_id == ctx.organization_id)).scalars().all()}
     cba_map = {c.id: c.name for c in db.session.execute(select(CashBankAccount).where(CashBankAccount.organization_id == ctx.organization_id)).scalars().all()}
@@ -415,6 +606,10 @@ def download_payslip_pdf(run_id: UUID, item_id: UUID):
     ).scalar_one_or_none()
     if run is None or item is None:
         return api_error("PAYSLIP_NOT_FOUND", "Payslip record not found.", 404)
+    try:
+        ensure_branch_authorized(ctx, run.branch_id)
+    except InventoryError as exc:
+        return api_error(exc.code, exc.message, exc.status_code)
     emp = db.session.execute(select(Employee).where(Employee.id == item.employee_id)).scalar_one()
 
     bk = item.breakdown or {}
@@ -449,9 +644,11 @@ def download_payslip_pdf(run_id: UUID, item_id: UUID):
 @require_any_permission("payroll.salaries.view", "accountant.payroll.salaries.view")
 def payroll_summary_report():
     ctx: AuthContext = g.auth
-    stmt = select(PayrollRun).where(PayrollRun.organization_id == ctx.organization_id, PayrollRun.status != "cancelled")
-    if ctx.scope_level == "branch":
-        stmt = stmt.where(PayrollRun.branch_id.in_(ctx.branch_ids))
+    stmt = _apply_payroll_branch_scope(
+        select(PayrollRun).where(PayrollRun.organization_id == ctx.organization_id, PayrollRun.status != "cancelled"),
+        PayrollRun.branch_id,
+        ctx,
+    )
     runs = db.session.execute(stmt.order_by(PayrollRun.period_year.desc(), PayrollRun.period_month.desc())).scalars().all()
     bmap = {b.id: b.name for b in db.session.execute(select(Branch).where(Branch.organization_id == ctx.organization_id)).scalars().all()}
     rows = [

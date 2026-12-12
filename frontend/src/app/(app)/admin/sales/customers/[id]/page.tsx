@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, UserCheck } from "lucide-react";
+import { ArrowLeft, BookMarked, UserCheck } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { Customer, SalesDispatch, SalesOrder } from "@/lib/commercial-types";
 import { useToast } from "@/components/ToastProvider";
@@ -45,14 +45,25 @@ export default function CustomerDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link href="/admin/sales/customers" className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline">
-          <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to Customers
-        </Link>
-        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
-          <UserCheck className="h-6 w-6 text-emerald-800" aria-hidden="true" />
-          Customer Details {data ? `— ${data.customer.business_name}` : ""}
-        </h1>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <Link href="/admin/sales/customers" className="mb-2 inline-flex items-center gap-1 text-xs font-semibold text-emerald-800 hover:underline">
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Back to Customers
+          </Link>
+          <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
+            <UserCheck className="h-6 w-6 text-emerald-800" aria-hidden="true" />
+            Customer Details {data ? `— ${data.customer.business_name}` : ""}
+          </h1>
+        </div>
+        {data && (
+          <Link
+            href={`/admin/finance/customer-khata?party_id=${data.customer.id}`}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-800 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
+          >
+            <BookMarked className="h-4 w-4" aria-hidden="true" />
+            Open Khata Ledger
+          </Link>
+        )}
       </div>
 
       {loading || !data ? (
@@ -61,7 +72,7 @@ export default function CustomerDetailPage() {
         </div>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
               <p className="text-xs font-semibold uppercase text-slate-500">Customer Code</p>
               <p className="mt-1 font-mono text-sm font-bold">{data.customer.customer_code}</p>
@@ -78,6 +89,10 @@ export default function CustomerDetailPage() {
             <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
               <p className="text-xs font-semibold uppercase text-slate-500">Total Dispatched</p>
               <p className="mt-1 font-mono text-xl font-bold">{data.summary.total_dispatched_kg} KG</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
+              <p className="text-xs font-semibold uppercase text-slate-500">AR Balance Due</p>
+              <p className="mt-1 font-mono text-xl font-bold text-amber-800">{Number((data.summary as { outstanding_balance?: string }).outstanding_balance || 0).toFixed(2)}</p>
             </div>
           </div>
 

@@ -795,6 +795,7 @@ def convert_units_calculator():
 def list_warehouses():
     ctx: AuthContext = g.auth
     branch_filter = request.args.get("branch_id")
+    branch_code_filter = (request.args.get("branch_code") or "").strip()
     wh_type = request.args.get("warehouse_type")
     include_inactive = request.args.get("include_inactive", "true").lower() == "true"
     for_transfer = request.args.get("for_transfer", "false").lower() == "true"
@@ -823,6 +824,8 @@ def list_warehouses():
             stmt = stmt.where(Warehouse.branch_id == UUID(branch_filter))
         except ValueError:
             return api_error("INVALID_UUID", "Invalid branch_id.", 400)
+    if branch_code_filter:
+        stmt = stmt.where(func.lower(Branch.code) == branch_code_filter.lower())
     if wh_type:
         stmt = stmt.where(Warehouse.warehouse_type == wh_type)
     if not include_inactive:

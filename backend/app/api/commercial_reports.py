@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+from datetime import datetime, timezone
 import io
 from uuid import UUID
 
@@ -265,7 +266,18 @@ def build_commercial_report(ctx: AuthContext, report_type: str):
             rc_stmt = rc_stmt.where(PurchaseReceipt.branch_id == UUID(branch_id))
         if supplier_id:
             rc_stmt = rc_stmt.where(PurchaseReceipt.supplier_id == UUID(supplier_id))
+        if date_from:
+            rc_stmt = rc_stmt.where(PurchaseReceipt.receipt_date >= datetime.fromisoformat(f"{date_from}T00:00:00+00:00"))
+        if date_to:
+            rc_stmt = rc_stmt.where(PurchaseReceipt.receipt_date <= datetime.fromisoformat(f"{date_to}T23:59:59.999999+00:00"))
         receipts = db.session.execute(rc_stmt.order_by(PurchaseReceipt.receipt_date.desc())).scalars().all()
+        missing_po_ids = {r.purchase_order_id for r in receipts if r.purchase_order_id not in po_by_id}
+        if missing_po_ids:
+            extra_pos = db.session.execute(
+                select(PurchaseOrder).where(PurchaseOrder.organization_id == ctx.organization_id, PurchaseOrder.id.in_(missing_po_ids))
+            ).scalars().all()
+            for ep in extra_pos:
+                po_by_id[ep.id] = ep
         for r in receipts:
             po = po_by_id.get(r.purchase_order_id)
             rows.append(
@@ -413,7 +425,18 @@ def build_commercial_report(ctx: AuthContext, report_type: str):
             dsp_stmt = dsp_stmt.where(SalesDispatch.branch_id == UUID(branch_id))
         if customer_id:
             dsp_stmt = dsp_stmt.where(SalesDispatch.customer_id == UUID(customer_id))
+        if date_from:
+            dsp_stmt = dsp_stmt.where(SalesDispatch.dispatch_date >= datetime.fromisoformat(f"{date_from}T00:00:00+00:00"))
+        if date_to:
+            dsp_stmt = dsp_stmt.where(SalesDispatch.dispatch_date <= datetime.fromisoformat(f"{date_to}T23:59:59.999999+00:00"))
         dispatches = db.session.execute(dsp_stmt.order_by(SalesDispatch.dispatch_date.desc())).scalars().all()
+        missing_so_ids = {d.sales_order_id for d in dispatches if d.sales_order_id not in so_by_id}
+        if missing_so_ids:
+            extra_sos = db.session.execute(
+                select(SalesOrder).where(SalesOrder.organization_id == ctx.organization_id, SalesOrder.id.in_(missing_so_ids))
+            ).scalars().all()
+            for es in extra_sos:
+                so_by_id[es.id] = es
         for d in dispatches:
             so = so_by_id.get(d.sales_order_id)
             rows.append(

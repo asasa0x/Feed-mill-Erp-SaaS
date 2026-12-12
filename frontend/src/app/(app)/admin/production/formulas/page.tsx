@@ -123,7 +123,7 @@ export default function FormulasPage() {
             Formula / BOM Management
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Define versioned feed formulations linking Finished Feed Products to Raw Material ingredients with automatic percentage & batch-size validation.
+            Create and version feed formulas linking raw materials to finished feed products.
           </p>
         </div>
         {canManage && (

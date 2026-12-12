@@ -29,10 +29,10 @@ export default function AccountantCommercialPage() {
     setLoading(true);
     try {
       const [pRes, sRes, supRes, custRes] = await Promise.all([
-        apiRequest<{ purchase_orders: PurchaseOrder[]; receipts: PurchaseReceipt[] }>("/api/v1/accountant/purchases"),
-        apiRequest<{ sales_orders: SalesOrder[]; dispatches: SalesDispatch[] }>("/api/v1/accountant/sales"),
-        apiRequest<{ suppliers: Supplier[] }>("/api/v1/accountant/suppliers"),
-        apiRequest<{ customers: Customer[] }>("/api/v1/accountant/customers"),
+        apiRequest<{ purchase_orders: PurchaseOrder[]; receipts: PurchaseReceipt[] }>("/api/v1/accountant/purchases").catch(() => ({ purchase_orders: [], receipts: [] })),
+        apiRequest<{ sales_orders: SalesOrder[]; dispatches: SalesDispatch[] }>("/api/v1/accountant/sales").catch(() => ({ sales_orders: [], dispatches: [] })),
+        apiRequest<{ suppliers: Supplier[] }>("/api/v1/accountant/suppliers").catch(() => ({ suppliers: [] })),
+        apiRequest<{ customers: Customer[] }>("/api/v1/accountant/customers").catch(() => ({ customers: [] })),
       ]);
       setPos(pRes.purchase_orders);
       setReceipts(pRes.receipts);
@@ -56,10 +56,10 @@ export default function AccountantCommercialPage() {
       <div>
         <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight text-slate-900">
           <Eye className="h-6 w-6 text-emerald-800" aria-hidden="true" />
-          Accountant Commercial Review (Read-Only)
+          Purchases &amp; Sales Overview
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Read-only visibility into authorized branch purchase orders, goods receipts, sales orders, dispatches, suppliers, customers, and reports.
+          View purchase orders, goods receipts, sales orders, dispatches, suppliers, customers, and reports across assigned branches.
         </p>
       </div>
 
@@ -89,17 +89,17 @@ export default function AccountantCommercialPage() {
 
       {section === "reports" ? (
         <CommercialReportView
-          title="Accountant Commercial Reports (Read-Only)"
-          subtitle="Authorized branch purchase and sales reports with CSV export."
+          title="Purchases & Sales Reports"
+          subtitle="Branch purchase and sales reports with CSV export."
           apiBasePath="/api/v1/accountant/commercial-reports"
           tabs={[
             { key: "purchase-summary", label: "Purchase Summary" },
-            { key: "supplier-wise-purchases", label: "Supplier-wise" },
+            { key: "supplier-wise-purchases", label: "By Supplier" },
             { key: "sales-summary", label: "Sales Summary" },
-            { key: "customer-wise-sales", label: "Customer-wise" },
-            { key: "product-wise-sales", label: "Product-wise" },
-            { key: "purchase-vs-sales-quantity", label: "Purchase vs Sales Qty" },
-            { key: "branch-wise-purchase-sales", label: "Branch-wise" },
+            { key: "customer-wise-sales", label: "By Customer" },
+            { key: "product-wise-sales", label: "By Product" },
+            { key: "purchase-vs-sales-quantity", label: "Purchase vs Sales" },
+            { key: "branch-wise-purchase-sales", label: "By Branch" },
           ]}
         />
       ) : loading ? (

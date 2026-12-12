@@ -9,12 +9,57 @@ from sqlalchemy.exc import IntegrityError
 from app.api.helpers import api_error, parse_json_payload
 from app.extensions import db
 from app.models.entities import Branch, District
+from app.models.inventory import Warehouse
 from app.schemas.payloads import CreateBranchSchema, UpdateBranchSchema
 from app.security.rbac import AuthContext, require_permission
 from app.services.audit_service import record_audit_event
 from app.services.subscription_service import SubscriptionError, enforce_resource_limit
 
 branches_bp = Blueprint("branches", __name__, url_prefix="/api/v1/branches")
+
+
+def _ensure_warehouse_for_warehouse_branch(ctx: AuthContext, branch: Branch) -> None:
+    if branch.branch_type != "warehouse":
+        return
+    existing = db.session.execute(
+        select(Warehouse.id)
+        .where(
+            Warehouse.organization_id == ctx.organization_id,
+            Warehouse.branch_id == branch.id,
+        )
+        .limit(1)
+    ).scalar_one_or_none()
+    if existing is not None:
+        return
+    wh_code = f"WH-{branch.code}".upper()[:40]
+    code_taken = db.session.execute(
+        select(Warehouse.id).where(
+            Warehouse.organization_id == ctx.organization_id,
+            Warehouse.code == wh_code,
+        )
+    ).scalar_one_or_none()
+    if code_taken is not None:
+        return
+    wh = Warehouse(
+        organization_id=ctx.organization_id,
+        branch_id=branch.id,
+        code=wh_code,
+        name=f"{branch.name} Warehouse"[:160],
+        warehouse_type="general",
+        address=branch.address,
+        is_active=True,
+    )
+    db.session.add(wh)
+    db.session.flush()
+    record_audit_event(
+        organization_id=ctx.organization_id,
+        actor_user_id=ctx.user_id,
+        branch_id=branch.id,
+        action="inventory.warehouse_created",
+        resource_type="warehouse",
+        resource_id=wh.id,
+        details={"code": wh.code, "auto_provisioned_from_branch": True},
+    )
 
 
 def _scoped_branches_query(ctx: AuthContext):
@@ -137,6 +182,7 @@ def create_branch():
     db.session.add(branch)
     try:
         db.session.flush()
+        _ensure_warehouse_for_warehouse_branch(ctx, branch)
         record_audit_event(
             organization_id=ctx.organization_id,
             actor_user_id=ctx.user_id,
@@ -229,6 +275,7 @@ def update_branch(branch_id: UUID):
 
     try:
         db.session.flush()
+        _ensure_warehouse_for_warehouse_branch(ctx, branch)
         record_audit_event(
             organization_id=ctx.organization_id,
             actor_user_id=ctx.user_id,

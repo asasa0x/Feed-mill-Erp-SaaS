@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from flask import Blueprint, current_app, g, jsonify
+from flask import Blueprint, current_app, g, jsonify, request
 from sqlalchemy import func, select
 
 from app.api.helpers import api_error, parse_json_payload
@@ -28,7 +28,13 @@ from app.schemas.payloads import (
 )
 from app.security.auth_provider import AuthProviderError, auth_provider
 from app.security.csrf import generate_csrf_token
-from app.security.jwt_utils import TokenError, revoked_tokens
+from app.security.jwt_utils import (
+    TokenError,
+    decode_refresh_token,
+    issue_local_access_token,
+    issue_local_refresh_token,
+    revoked_tokens,
+)
 from app.security.rate_limit import limit_auth_requests
 from app.security.rbac import AuthContext, require_auth
 from app.security.rls import activate_system_bootstrap
@@ -81,6 +87,28 @@ def _attach_session_cookies(resp, access_token: str, expires_in: int) -> str:
     return csrf_token
 
 
+def _attach_refresh_cookie(resp, refresh_token: str) -> None:
+    refresh_ttl = int(current_app.config.get("JWT_REFRESH_TTL_SECONDS", 2592000))
+    secure = bool(current_app.config.get("COOKIE_SECURE", False))
+    samesite = current_app.config.get("COOKIE_SAMESITE", "Lax")
+    resp.set_cookie(
+        current_app.config.get("REFRESH_COOKIE_NAME", "fm_erp_refresh"),
+        refresh_token,
+        max_age=refresh_ttl,
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
+        path="/api/v1/auth",
+    )
+
+
+def _issue_refresh_if_local(user: UserProfile) -> str | None:
+    if current_app.config.get("AUTH_PROVIDER", "local_jwt") == "supabase":
+        return None
+    token, _ = issue_local_refresh_token(str(user.auth_user_id), user.email)
+    return token
+
+
 @auth_bp.get("/csrf-token")
 def get_csrf_token():
     token = generate_csrf_token()
@@ -126,13 +154,19 @@ def register_organization():
     owner.last_login_at = datetime.now(timezone.utc)
     db.session.commit()
 
+    refresh_token = _issue_refresh_if_local(owner)
     body = {
         "access_token": sign_in_res.access_token,
         "token_type": "Bearer",
         "expires_in": sign_in_res.expires_in,
         **_build_session_payload(owner, org, owner_role, list(perm_codes), [], None),
     }
-    return jsonify(body), 201
+    if refresh_token:
+        body["refresh_token"] = refresh_token
+    resp = jsonify(body)
+    if refresh_token:
+        _attach_refresh_cookie(resp, refresh_token)
+    return resp, 201
 
 
 @auth_bp.post("/login")
@@ -237,16 +271,99 @@ def login():
     )
     db.session.commit()
 
+    refresh_token = _issue_refresh_if_local(user)
     body = {
         "access_token": sign_in_res.access_token,
         "token_type": "Bearer",
         "expires_in": sign_in_res.expires_in,
         **_build_session_payload(user, org, role, list(perm_codes), branches, district_name),
     }
+    if refresh_token:
+        body["refresh_token"] = refresh_token
 
     resp = jsonify(body)
+    if refresh_token:
+        _attach_refresh_cookie(resp, refresh_token)
     if payload.use_cookie:
         csrf_token = _attach_session_cookies(resp, sign_in_res.access_token, sign_in_res.expires_in)
+        resp.headers["X-CSRF-Token"] = csrf_token
+    return resp, 200
+
+
+@auth_bp.post("/refresh")
+def refresh_session_token():
+    """Silently exchanges a valid rolling refresh token for a fresh access + refresh token pair."""
+    if current_app.config.get("AUTH_PROVIDER", "local_jwt") == "supabase":
+        return api_error(
+            "REFRESH_NOT_SUPPORTED",
+            "Use Supabase client session refresh in Supabase auth mode.",
+            400,
+        )
+
+    body_in = request.get_json(silent=True) or {}
+    raw_refresh = (
+        request.cookies.get(current_app.config.get("REFRESH_COOKIE_NAME", "fm_erp_refresh"))
+        or (body_in.get("refresh_token") if isinstance(body_in, dict) else None)
+    )
+    if not raw_refresh or not isinstance(raw_refresh, str):
+        return api_error("REFRESH_REQUIRED", "Refresh token is required.", 401)
+
+    try:
+        claims = decode_refresh_token(raw_refresh.strip())
+    except TokenError as exc:
+        return api_error(exc.code, exc.message, 401)
+
+    try:
+        auth_uid = UUID(str(claims["sub"]))
+    except (ValueError, KeyError):
+        return api_error("REFRESH_TOKEN_INVALID", "Invalid refresh token subject.", 401)
+
+    activate_system_bootstrap(db.session)
+    user = db.session.execute(
+        select(UserProfile).where(UserProfile.auth_user_id == auth_uid)
+    ).scalar_one_or_none()
+    if user is None or not user.is_active:
+        return api_error("USER_INACTIVE", "User account is inactive.", 401)
+
+    iat = claims.get("iat")
+    if user.token_revoked_before is not None and iat is not None:
+        token_issued_at = datetime.fromtimestamp(float(iat), tz=timezone.utc)
+        if token_issued_at < user.token_revoked_before:
+            return api_error("TOKEN_REVOKED", "Session has been revoked. Please sign in again.", 401)
+
+    org = db.session.execute(
+        select(Organization).where(Organization.id == user.organization_id)
+    ).scalar_one_or_none()
+    if org is None or org.status != "active":
+        return api_error("ORG_INACTIVE", "Organization account is inactive.", 403)
+
+    role = db.session.execute(
+        select(Role).where(
+            Role.id == user.role_id,
+            Role.organization_id == user.organization_id,
+            Role.is_active.is_(True),
+        )
+    ).scalar_one_or_none()
+    if role is None:
+        return api_error("ROLE_INVALID", "Assigned role is invalid.", 403)
+
+    # Rotate refresh token (revoke previous refresh JTI) and issue fresh access + rolling refresh pair
+    revoked_tokens.revoke(claims.get("jti", ""), claims.get("exp"))
+    access_ttl = int(current_app.config.get("JWT_ACCESS_TTL_SECONDS", 3600))
+    new_access, _ = issue_local_access_token(str(user.auth_user_id), user.email, ttl_seconds=access_ttl)
+    new_refresh, _ = issue_local_refresh_token(str(user.auth_user_id), user.email)
+
+    resp = jsonify(
+        {
+            "access_token": new_access,
+            "refresh_token": new_refresh,
+            "token_type": "Bearer",
+            "expires_in": access_ttl,
+        }
+    )
+    _attach_refresh_cookie(resp, new_refresh)
+    if current_app.config.get("AUTH_COOKIE_NAME", "fm_erp_session") in request.cookies:
+        csrf_token = _attach_session_cookies(resp, new_access, access_ttl)
         resp.headers["X-CSRF-Token"] = csrf_token
     return resp, 200
 
@@ -282,6 +399,7 @@ def logout():
 
     resp = jsonify({"message": "Logged out successfully."})
     resp.delete_cookie(current_app.config.get("AUTH_COOKIE_NAME", "fm_erp_session"), path="/")
+    resp.delete_cookie(current_app.config.get("REFRESH_COOKIE_NAME", "fm_erp_refresh"), path="/api/v1/auth")
     resp.delete_cookie(current_app.config.get("CSRF_COOKIE_NAME", "fm_erp_csrf"), path="/")
     return resp, 200
 

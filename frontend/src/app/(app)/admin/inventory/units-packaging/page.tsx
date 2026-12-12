@@ -67,7 +67,7 @@ export default function UnitsPackagingPage() {
           Units &amp; Packaging Configurations
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Authoritative base stock is stored in decimal KG; bag quantities are derived per configured packaging size without rounding drift.
+          Manage measurement units and product bag weights for accurate KG-to-bag conversions.
         </p>
       </div>
 
@@ -75,7 +75,7 @@ export default function UnitsPackagingPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
         <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
           <Calculator className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-          Exact Decimal KG ↔ Bag Conversion Calculator
+          KG ↔ Bag Conversion Calculator
         </h2>
         <form onSubmit={runConversion} className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <select

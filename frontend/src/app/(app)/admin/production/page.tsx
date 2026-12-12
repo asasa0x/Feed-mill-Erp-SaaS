@@ -49,7 +49,7 @@ export default function ProductionDashboardPage() {
             Production Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Real-time manufacturing overview synchronized with multi-branch inventory and quality control.
+            Overview of planned runs, active batches, output, and quality control.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

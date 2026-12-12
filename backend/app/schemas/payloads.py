@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -10,6 +12,36 @@ from app.security.sanitize import sanitize_code, sanitize_text
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+_BUSINESS_NAME_RE = re.compile(r"[\w .,&'()/\-]{2,200}", re.UNICODE)
+_PERSON_NAME_RE = re.compile(r"[^\W\d_]+(?:[ .'\-][^\W\d_]+)*\.?", re.UNICODE)
+_REG_NUMBER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /\-]{1,99}")
+_COUNTRY_RE = re.compile(r"[^\W\d_]+(?:[ .'\-][^\W\d_]+)*", re.UNICODE)
+_ALLOWED_CURRENCIES = {"PKR", "USD", "AED", "SAR", "GBP", "EUR"}
+_PHONE_CLEAN_RE = re.compile(r"[ \-().]")
+
+
+def normalize_phone(value: str) -> str:
+    """Validate a phone number and return it in a canonical form.
+
+    Accepted: Pakistani mobile (03XX-XXXXXXX, +92-3XX-XXXXXXX, 0092...), or an
+    international number (+ followed by 8-15 digits).
+    """
+    raw = _PHONE_CLEAN_RE.sub("", value)
+    if raw.startswith("0092"):
+        raw = "+" + raw[2:]
+    if raw.startswith("+92"):
+        if re.fullmatch(r"\+923\d{9}", raw):
+            return f"+92-{raw[3:6]}-{raw[6:]}"
+        raise ValueError("Enter a valid Pakistani mobile number, e.g. +92-300-1234567 or 0300-1234567.")
+    if raw.startswith("+"):
+        if re.fullmatch(r"\+[1-9]\d{7,14}", raw):
+            return raw
+        raise ValueError("Enter a valid international phone number, e.g. +971501234567.")
+    if re.fullmatch(r"03\d{9}", raw):
+        return f"+92-{raw[1:4]}-{raw[4:]}"
+    raise ValueError("Enter a valid phone number, e.g. 0300-1234567 or +92-300-1234567.")
 
 
 class RegisterOrganizationSchema(StrictModel):
@@ -25,7 +57,7 @@ class RegisterOrganizationSchema(StrictModel):
 
     owner_full_name: str = Field(min_length=2, max_length=160)
     owner_email: EmailStr
-    owner_phone: str | None = Field(default=None, max_length=50)
+    owner_phone: str = Field(min_length=1, max_length=50)
     password: str = Field(min_length=8, max_length=128)
 
     @field_validator("organization_name", "legal_name", "registration_number", "tax_id", "contact_phone", "address", "country", "owner_full_name", "owner_phone", mode="before")
@@ -33,6 +65,69 @@ class RegisterOrganizationSchema(StrictModel):
     def _clean_text(cls, v: Any) -> Any:
         if isinstance(v, str):
             return sanitize_text(v)
+        return v
+
+    @field_validator("legal_name", "registration_number", "tax_id", "contact_phone", "address", mode="after")
+    @classmethod
+    def _blank_optional_to_none(cls, v: str | None) -> str | None:
+        return v or None
+
+    @field_validator("organization_name", "legal_name", mode="after")
+    @classmethod
+    def _business_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if not _BUSINESS_NAME_RE.fullmatch(v) or not any(c.isalpha() for c in v):
+            raise ValueError(
+                "Name may contain letters, numbers, spaces and . , & ' - ( ) / only, and must include a letter."
+            )
+        return v
+
+    @field_validator("owner_full_name", mode="after")
+    @classmethod
+    def _person_name(cls, v: str) -> str:
+        if len(v) < 2 or not _PERSON_NAME_RE.fullmatch(v):
+            raise ValueError("Full name may contain only letters, spaces, apostrophes, hyphens and periods.")
+        return v
+
+    @field_validator("registration_number", mode="after")
+    @classmethod
+    def _registration_number(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        if not _REG_NUMBER_RE.fullmatch(v):
+            raise ValueError("Registration / NTN number may contain letters, numbers, spaces, hyphens and slashes only (2-100 characters).")
+        return v
+
+    @field_validator("owner_phone", "contact_phone", mode="after")
+    @classmethod
+    def _phone(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        return normalize_phone(v)
+
+    @field_validator("country", mode="after")
+    @classmethod
+    def _country(cls, v: str) -> str:
+        if len(v) < 2 or not _COUNTRY_RE.fullmatch(v):
+            raise ValueError("Country must contain letters only (minimum 2 characters).")
+        return v
+
+    @field_validator("currency", mode="after")
+    @classmethod
+    def _currency(cls, v: str) -> str:
+        code = v.strip().upper()
+        if code not in _ALLOWED_CURRENCIES:
+            raise ValueError("Unsupported currency. Allowed: " + ", ".join(sorted(_ALLOWED_CURRENCIES)) + ".")
+        return code
+
+    @field_validator("timezone", mode="after")
+    @classmethod
+    def _timezone(cls, v: str) -> str:
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError("Unknown timezone identifier.")
         return v
 
     @field_validator("password")
@@ -224,10 +319,29 @@ class CreateUserSchema(StrictModel):
     district_id: UUID | None = None
     branch_ids: list[UUID] = Field(default_factory=list)
 
+    @field_validator("district_id", "phone", "job_title", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
+    @field_validator("branch_ids", mode="before")
+    @classmethod
+    def _normalize_branch_ids(cls, v: Any) -> Any:
+        if v is None:
+            return []
+        if isinstance(v, list):
+            return [item for item in v if item is not None and str(item).strip() != ""]
+        return v
+
     @field_validator("full_name", "phone", "job_title", mode="before")
     @classmethod
     def _clean(cls, v: Any) -> Any:
-        return sanitize_text(v) if isinstance(v, str) else v
+        if isinstance(v, str):
+            cleaned = sanitize_text(v)
+            return cleaned if cleaned else None
+        return v
 
     @field_validator("password")
     @classmethod
@@ -245,10 +359,20 @@ class UpdateUserSchema(StrictModel):
     district_id: UUID | None = None
     is_active: bool | None = None
 
+    @field_validator("district_id", "phone", "job_title", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v: Any) -> Any:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
+
     @field_validator("full_name", "phone", "job_title", mode="before")
     @classmethod
     def _clean(cls, v: Any) -> Any:
-        return sanitize_text(v) if isinstance(v, str) else v
+        if isinstance(v, str):
+            cleaned = sanitize_text(v)
+            return cleaned if cleaned else None
+        return v
 
 
 class AssignBranchesSchema(StrictModel):

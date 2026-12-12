@@ -7,7 +7,7 @@ from typing import Callable
 from uuid import UUID
 
 from flask import current_app, g, jsonify, request
-from sqlalchemy import select
+from sqlalchemy import text
 
 from app.extensions import db
 from app.models.entities import (
@@ -417,78 +417,111 @@ def authenticate_request() -> tuple[AuthContext | None, tuple | None]:
     except (ValueError, KeyError):
         return None, _error("INVALID_TOKEN", "Invalid subject claim in token.", 401)
 
-    # Controlled bootstrap lookup to resolve user identity & tenant scope from database
+    # Controlled bootstrap lookup: resolve user, org, role, permissions & branches in 1 SQL round-trip
     activate_system_bootstrap(db.session)
     try:
-        user = db.session.execute(
-            select(UserProfile).where(UserProfile.auth_user_id == auth_uid)
-        ).scalar_one_or_none()
-        if user is None:
+        row = db.session.execute(
+            text(
+                """
+                SELECT
+                    u.id,
+                    u.auth_user_id,
+                    u.organization_id,
+                    u.role_id,
+                    u.district_id,
+                    u.email,
+                    u.full_name,
+                    u.is_active AS user_is_active,
+                    u.token_revoked_before,
+                    u.is_platform_super_admin,
+                    o.status AS org_status,
+                    r.code AS role_code,
+                    r.name AS role_name,
+                    r.module AS role_module,
+                    r.scope_level AS role_scope_level,
+                    r.is_active AS role_is_active,
+                    COALESCE(
+                        (
+                            SELECT array_agg(p.code)
+                            FROM role_permissions rp
+                            JOIN permissions p ON p.id = rp.permission_id
+                            WHERE rp.organization_id = u.organization_id
+                              AND rp.role_id = u.role_id
+                        ),
+                        ARRAY[]::text[]
+                    ) AS perm_codes,
+                    COALESCE(
+                        (
+                            SELECT array_agg(uba.branch_id)
+                            FROM user_branch_assignments uba
+                            WHERE uba.organization_id = u.organization_id
+                              AND uba.user_id = u.id
+                              AND uba.is_active = TRUE
+                        ),
+                        ARRAY[]::uuid[]
+                    ) AS branch_ids
+                FROM user_profiles u
+                LEFT JOIN organizations o ON o.id = u.organization_id
+                LEFT JOIN roles r ON r.id = u.role_id AND r.organization_id = u.organization_id
+                WHERE u.auth_user_id = :auth_uid
+                LIMIT 1
+                """
+            ),
+            {"auth_uid": auth_uid},
+        ).mappings().one_or_none()
+
+        if row is None:
             return None, _error("USER_NOT_FOUND", "Authenticated user profile not found.", 401)
-        if not user.is_active:
+        if not row["user_is_active"]:
             return None, _error("USER_INACTIVE", "User account is deactivated.", 403)
 
         # Verify server-side session invalidation timestamp (strictly older than revoked second)
         token_iat = payload.get("iat")
-        if user.token_revoked_before is not None and token_iat is not None:
+        revoked_before = row["token_revoked_before"]
+        if revoked_before is not None and token_iat is not None:
             revoked_dt = (
-                user.token_revoked_before.replace(tzinfo=timezone.utc)
-                if user.token_revoked_before.tzinfo is None
-                else user.token_revoked_before
+                revoked_before.replace(tzinfo=timezone.utc)
+                if revoked_before.tzinfo is None
+                else revoked_before
             )
             if int(token_iat) < int(revoked_dt.timestamp()):
                 return None, _error("TOKEN_REVOKED", "Session has been invalidated. Please log in again.", 401)
 
-        org = db.session.execute(
-            select(Organization).where(Organization.id == user.organization_id)
-        ).scalar_one_or_none()
-        if org is None or org.status != "active":
+        if row["org_status"] != "active":
             return None, _error("ORG_INACTIVE", "Organization is inactive or suspended.", 403)
 
-        role = db.session.execute(
-            select(Role).where(
-                Role.id == user.role_id,
-                Role.organization_id == user.organization_id,
-                Role.is_active.is_(True),
-            )
-        ).scalar_one_or_none()
-        if role is None:
+        if not row["role_code"] or not row["role_is_active"]:
             return None, _error("ROLE_INVALID", "Assigned role is invalid or inactive.", 403)
 
-        perm_rows = db.session.execute(
-            select(Permission.code)
-            .join(RolePermission, RolePermission.permission_id == Permission.id)
-            .where(
-                RolePermission.organization_id == user.organization_id,
-                RolePermission.role_id == role.id,
-            )
-        ).scalars().all()
+        branch_ids_raw = row["branch_ids"] or []
+        branch_ids_tuple = tuple(
+            b if isinstance(b, UUID) else UUID(str(b)) for b in branch_ids_raw
+        )
+        district_raw = row["district_id"]
+        district_uuid = (
+            None
+            if district_raw is None
+            else (district_raw if isinstance(district_raw, UUID) else UUID(str(district_raw)))
+        )
 
-        branch_rows = db.session.execute(
-            select(UserBranchAssignment.branch_id).where(
-                UserBranchAssignment.organization_id == user.organization_id,
-                UserBranchAssignment.user_id == user.id,
-                UserBranchAssignment.is_active.is_(True),
-            )
-        ).scalars().all()
         ctx = AuthContext(
-            user_id=user.id,
-            auth_user_id=user.auth_user_id,
-            organization_id=user.organization_id,
-            role_id=role.id,
-            role_code=role.code,
-            role_name=role.name,
-            module=role.module,
-            scope_level=role.scope_level,
-            district_id=user.district_id,
-            branch_ids=tuple(branch_rows),
-            permissions=frozenset(perm_rows),
-            email=user.email,
-            full_name=user.full_name,
+            user_id=row["id"] if isinstance(row["id"], UUID) else UUID(str(row["id"])),
+            auth_user_id=row["auth_user_id"] if isinstance(row["auth_user_id"], UUID) else UUID(str(row["auth_user_id"])),
+            organization_id=row["organization_id"] if isinstance(row["organization_id"], UUID) else UUID(str(row["organization_id"])),
+            role_id=row["role_id"] if isinstance(row["role_id"], UUID) else UUID(str(row["role_id"])),
+            role_code=row["role_code"],
+            role_name=row["role_name"],
+            module=row["role_module"],
+            scope_level=row["role_scope_level"],
+            district_id=district_uuid,
+            branch_ids=branch_ids_tuple,
+            permissions=frozenset(row["perm_codes"] or []),
+            email=row["email"],
+            full_name=row["full_name"],
             token_jti=payload.get("jti"),
             token_exp=payload.get("exp"),
             raw_token=token,
-            is_platform_super_admin=bool(user.is_platform_super_admin),
+            is_platform_super_admin=bool(row["is_platform_super_admin"]),
         )
     finally:
         # End read-only bootstrap transaction before entering tenant-scoped RLS mode

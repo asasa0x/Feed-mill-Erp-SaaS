@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { ArrowLeftRight, CheckCircle2, Send, XCircle } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -11,18 +12,26 @@ import type {
   StockTransfer,
   Warehouse,
 } from "@/lib/inventory-types";
+import {
+  deriveBranchesFromWarehouses,
+  filterActiveWarehousesForBranch,
+  mergeWarehouses,
+  pickDefaultBranchId,
+} from "@/lib/warehouse-utils";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ModalDialog } from "@/components/ModalDialog";
 import { useToast } from "@/components/ToastProvider";
 
 export default function StockTransfersPage() {
-  const { hasPermission } = useAuth();
+  const { session, hasPermission } = useAuth();
   const { notify } = useToast();
   const canTransfer = hasPermission("inventory.transfer");
 
   const [branches, setBranches] = useState<Branch[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
   const [allOrgWarehouses, setAllOrgWarehouses] = useState<Warehouse[]>([]);
+  const [srcWarehousesLoading, setSrcWarehousesLoading] = useState(false);
+  const [dstWarehousesLoading, setDstWarehousesLoading] = useState(false);
   const [products, setProducts] = useState<InventoryProduct[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -48,36 +57,205 @@ export default function StockTransfersPage() {
   const [shortageKg, setShortageKg] = useState("0");
   const [busy, setBusy] = useState(false);
 
+  const primaryBranchId =
+    session?.user?.branch_assignments?.find((a) => a.is_active && a.is_primary)?.branch_id ||
+    session?.user?.branch_assignments?.find((a) => a.is_active)?.branch_id ||
+    null;
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [bRes, wRes, allWRes, pRes, tRes] = await Promise.all([
+      const [bResult, wResult, allWResult, pResult, tResult] = await Promise.allSettled([
         apiRequest<{ branches: Branch[] }>("/api/v1/branches"),
         apiRequest<{ warehouses: Warehouse[] }>("/api/v1/inventory/warehouses?include_inactive=false"),
         apiRequest<{ warehouses: Warehouse[] }>("/api/v1/inventory/warehouses?include_inactive=false&for_transfer=true"),
         apiRequest<{ products: InventoryProduct[] }>("/api/v1/inventory/products?include_inactive=false"),
         apiRequest<{ transfers: StockTransfer[] }>("/api/v1/inventory/transfers"),
       ]);
-      setBranches(bRes.branches.filter((b) => b.is_active));
-      setWarehouses(wRes.warehouses);
-      setAllOrgWarehouses(allWRes.warehouses);
-      setProducts(pRes.products);
-      setTransfers(tRes.transfers);
-    } catch (err) {
-      notify("error", err instanceof ApiError ? err.message : "Failed to load transfers.");
+
+      const loadedWarehouses =
+        wResult.status === "fulfilled"
+          ? wResult.value.warehouses.filter((w) => w.is_active !== false)
+          : [];
+      const loadedAllOrgWhs =
+        allWResult.status === "fulfilled"
+          ? allWResult.value.warehouses.filter((w) => w.is_active !== false)
+          : loadedWarehouses;
+      const activeBranches =
+        bResult.status === "fulfilled"
+          ? bResult.value.branches.filter((b) => b.is_active !== false)
+          : deriveBranchesFromWarehouses(loadedWarehouses);
+
+      setBranches(activeBranches);
+      setWarehouses(loadedWarehouses);
+      setAllOrgWarehouses(loadedAllOrgWhs);
+
+      if (pResult.status === "fulfilled") setProducts(pResult.value.products);
+      if (tResult.status === "fulfilled") setTransfers(tResult.value.transfers);
+
+      if (wResult.status === "rejected" || tResult.status === "rejected") {
+        const err =
+          wResult.status === "rejected"
+            ? wResult.reason
+            : tResult.status === "rejected"
+              ? tResult.reason
+              : null;
+        notify("error", err instanceof ApiError ? err.message : "Failed to load transfers.");
+      }
+
+      // Initialize source branch so active source warehouses populate immediately
+      setForm((prev) => {
+        const prevSrcValid =
+          prev.source_branch_id &&
+          activeBranches.some(
+            (b) =>
+              b.id === prev.source_branch_id ||
+              (b.code && b.code.toLowerCase() === prev.source_branch_id.toLowerCase())
+          );
+        const nextSrcBranchId = prevSrcValid
+          ? prev.source_branch_id
+          : pickDefaultBranchId(activeBranches, loadedWarehouses, primaryBranchId);
+        const matchingSrc = nextSrcBranchId
+          ? filterActiveWarehousesForBranch(loadedWarehouses, nextSrcBranchId, activeBranches)
+          : [];
+        const prevSrcWhValid =
+          prev.source_warehouse_id && matchingSrc.some((w) => w.id === prev.source_warehouse_id);
+        const nextSrcWhId = prevSrcWhValid
+          ? prev.source_warehouse_id
+          : matchingSrc.length === 1
+            ? matchingSrc[0].id
+            : "";
+        return {
+          ...prev,
+          source_branch_id: nextSrcBranchId,
+          source_warehouse_id: nextSrcWhId,
+          destination_warehouse_id:
+            prev.destination_warehouse_id === nextSrcWhId ? "" : prev.destination_warehouse_id,
+        };
+      });
     } finally {
       setLoading(false);
     }
-  }, [notify]);
+  }, [notify, primaryBranchId]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
-  const srcWarehouses = warehouses.filter((w) => w.branch_id === form.source_branch_id);
-  const dstWarehouses = allOrgWarehouses.filter(
-    (w) => w.id !== form.source_warehouse_id
+  // Fetch active source warehouses whenever source branch initializes or changes
+  useEffect(() => {
+    if (!form.source_branch_id) return;
+    let cancelled = false;
+    setSrcWarehousesLoading(true);
+    (async () => {
+      try {
+        const selectedBranch = branches.find(
+          (b) =>
+            b.id === form.source_branch_id ||
+            (b.code && b.code.toLowerCase() === form.source_branch_id.toLowerCase())
+        );
+        const resolvedId = selectedBranch?.id || form.source_branch_id.trim();
+        const isUuid =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resolvedId);
+        const params = new URLSearchParams({ include_inactive: "false" });
+        if (isUuid) {
+          params.set("branch_id", resolvedId);
+        } else {
+          params.set("branch_code", resolvedId);
+        }
+        const res = await apiRequest<{ warehouses: Warehouse[] }>(
+          `/api/v1/inventory/warehouses?${params.toString()}`
+        );
+        if (cancelled) return;
+        const activeBranchWhs = (res.warehouses || []).filter((w) => w.is_active !== false);
+        setWarehouses((prev) => mergeWarehouses(prev, activeBranchWhs));
+        setForm((prev) => {
+          if (prev.source_branch_id !== form.source_branch_id) return prev;
+          const stillValid =
+            prev.source_warehouse_id &&
+            activeBranchWhs.some((w) => w.id === prev.source_warehouse_id);
+          if (stillValid) return prev;
+          const autoWh = activeBranchWhs.length === 1 ? activeBranchWhs[0].id : "";
+          return {
+            ...prev,
+            source_warehouse_id: autoWh,
+            destination_warehouse_id:
+              prev.destination_warehouse_id === autoWh ? "" : prev.destination_warehouse_id,
+          };
+        });
+      } catch {
+        // Retain cached client-filtered warehouses if request fails
+      } finally {
+        if (!cancelled) setSrcWarehousesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [form.source_branch_id, branches]);
+
+  const destinationBranches = useMemo(() => {
+    const derived = deriveBranchesFromWarehouses(allOrgWarehouses);
+    const map = new Map<string, Branch>();
+    for (const b of branches) map.set(b.id, b);
+    for (const b of derived) {
+      if (!map.has(b.id)) map.set(b.id, b);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [branches, allOrgWarehouses]);
+
+  // Fetch active destination warehouses when destination branch filter is selected
+  useEffect(() => {
+    if (!form.destination_branch_id) return;
+    let cancelled = false;
+    setDstWarehousesLoading(true);
+    (async () => {
+      try {
+        const isUuid =
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+            form.destination_branch_id.trim()
+          );
+        const params = new URLSearchParams({
+          include_inactive: "false",
+          for_transfer: "true",
+        });
+        if (isUuid) {
+          params.set("branch_id", form.destination_branch_id.trim());
+        } else {
+          params.set("branch_code", form.destination_branch_id.trim());
+        }
+        const res = await apiRequest<{ warehouses: Warehouse[] }>(
+          `/api/v1/inventory/warehouses?${params.toString()}`
+        );
+        if (cancelled) return;
+        const activeDstWhs = (res.warehouses || []).filter((w) => w.is_active !== false);
+        setAllOrgWarehouses((prev) => mergeWarehouses(prev, activeDstWhs));
+      } catch {
+        // Retain cached org warehouses
+      } finally {
+        if (!cancelled) setDstWarehousesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [form.destination_branch_id]);
+
+  const srcWarehouses = useMemo(
+    () => filterActiveWarehousesForBranch(warehouses, form.source_branch_id, branches),
+    [warehouses, form.source_branch_id, branches]
   );
+
+  const dstWarehouses = useMemo(() => {
+    const base = form.destination_branch_id
+      ? filterActiveWarehousesForBranch(
+          allOrgWarehouses,
+          form.destination_branch_id,
+          destinationBranches
+        )
+      : allOrgWarehouses.filter((w) => w.is_active !== false);
+    return base.filter((w) => w.id !== form.source_warehouse_id);
+  }, [allOrgWarehouses, form.destination_branch_id, destinationBranches, form.source_warehouse_id]);
   const selectedProd = products.find((p) => p.id === form.product_id) || null;
   const pkgs = (selectedProd?.packagings || []).filter((pk) => pk.is_active);
   const selectedPkg = pkgs.find((pk) => pk.id === form.packaging_id) || pkgs[0] || null;
@@ -195,7 +373,7 @@ export default function StockTransfersPage() {
           Branch-to-Branch Stock Transfers
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Atomic inter-warehouse &amp; inter-branch transfers with separate in-transit tracking, partial receipts, damaged/shortage logging, and cancellation reversal.
+          Transfer stock between warehouses and branches with in-transit tracking, partial receipts, and damage or shortage logging.
         </p>
       </div>
 
@@ -210,40 +388,123 @@ export default function StockTransfersPage() {
               required
               aria-label="Source branch"
               value={form.source_branch_id}
-              onChange={(e) =>
-                setForm({ ...form, source_branch_id: e.target.value, source_warehouse_id: "" })
-              }
+              onChange={(e) => {
+                const nextBranchId = e.target.value;
+                const matching = filterActiveWarehousesForBranch(
+                  warehouses,
+                  nextBranchId,
+                  branches
+                );
+                const autoWh = matching.length === 1 ? matching[0].id : "";
+                setForm({
+                  ...form,
+                  source_branch_id: nextBranchId,
+                  source_warehouse_id: autoWh,
+                  destination_warehouse_id:
+                    form.destination_warehouse_id === autoWh ? "" : form.destination_warehouse_id,
+                });
+              }}
               className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">Source Branch...</option>
               {branches.map((b) => (
                 <option key={b.id} value={b.id}>
-                  {b.name}
+                  {b.name} ({b.code})
                 </option>
               ))}
             </select>
+            <div className="flex flex-col">
+              <select
+                required
+                aria-label="Source warehouse"
+                disabled={!form.source_branch_id || (srcWarehousesLoading && srcWarehouses.length === 0)}
+                value={form.source_warehouse_id}
+                onChange={(e) => {
+                  const nextSrcWh = e.target.value;
+                  setForm({
+                    ...form,
+                    source_warehouse_id: nextSrcWh,
+                    destination_warehouse_id:
+                      form.destination_warehouse_id === nextSrcWh ? "" : form.destination_warehouse_id,
+                  });
+                }}
+                className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm disabled:bg-slate-50 disabled:text-slate-500"
+              >
+                <option value="">
+                  {!form.source_branch_id
+                    ? "Select Source Branch first..."
+                    : srcWarehousesLoading && srcWarehouses.length === 0
+                      ? "Loading warehouses..."
+                      : srcWarehouses.length === 0
+                        ? "No active warehouses in this branch"
+                        : "Source Warehouse..."}
+                </option>
+                {srcWarehouses.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name} ({w.code})
+                  </option>
+                ))}
+              </select>
+              {form.source_branch_id && !srcWarehousesLoading && srcWarehouses.length === 0 && (
+                <p className="mt-1 text-xs text-amber-800">
+                  No warehouse in this branch.{" "}
+                  <Link href="/admin/inventory/warehouses" className="font-semibold underline">
+                    Create Warehouse
+                  </Link>
+                </p>
+              )}
+            </div>
             <select
-              required
-              aria-label="Source warehouse"
-              value={form.source_warehouse_id}
-              onChange={(e) => setForm({ ...form, source_warehouse_id: e.target.value })}
+              aria-label="Destination branch"
+              value={form.destination_branch_id}
+              onChange={(e) => {
+                const nextDstBranch = e.target.value;
+                const matchingDst = nextDstBranch
+                  ? filterActiveWarehousesForBranch(
+                      allOrgWarehouses,
+                      nextDstBranch,
+                      destinationBranches
+                    ).filter((w) => w.id !== form.source_warehouse_id)
+                  : [];
+                setForm({
+                  ...form,
+                  destination_branch_id: nextDstBranch,
+                  destination_warehouse_id:
+                    matchingDst.length === 1 ? matchingDst[0].id : "",
+                });
+              }}
               className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm"
             >
-              <option value="">Source Warehouse...</option>
-              {srcWarehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name} ({w.code})
+              <option value="">All Destination Branches</option>
+              {destinationBranches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} {b.code ? `(${b.code})` : ""}
                 </option>
               ))}
             </select>
             <select
               required
               aria-label="Destination warehouse"
+              disabled={dstWarehousesLoading && dstWarehouses.length === 0}
               value={form.destination_warehouse_id}
-              onChange={(e) => setForm({ ...form, destination_warehouse_id: e.target.value })}
-              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              onChange={(e) => {
+                const dstId = e.target.value;
+                const dstWh = allOrgWarehouses.find((w) => w.id === dstId);
+                setForm({
+                  ...form,
+                  destination_warehouse_id: dstId,
+                  destination_branch_id: dstWh?.branch_id || form.destination_branch_id,
+                });
+              }}
+              className="min-h-11 rounded-lg border border-slate-300 bg-white px-3 text-sm disabled:bg-slate-50 disabled:text-slate-500"
             >
-              <option value="">Destination Branch / Warehouse...</option>
+              <option value="">
+                {dstWarehousesLoading && dstWarehouses.length === 0
+                  ? "Loading destination warehouses..."
+                  : dstWarehouses.length === 0
+                    ? "No active destination warehouses"
+                    : "Destination Branch / Warehouse..."}
+              </option>
               {dstWarehouses.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.branch_name} → {w.name} ({w.code})
@@ -395,10 +656,15 @@ export default function StockTransfersPage() {
                                 onClick={() => {
                                   setReceiveTarget(t);
                                   setReceiveQty(
-                                    it?.input_unit === "BAG"
+                                    it?.input_unit === "BAG" && Number(it.kg_per_bag_snapshot || 0) > 0
                                       ? String(
-                                          Number(it.dispatched_bags || 0) -
-                                            Number(it.received_bags || 0)
+                                          Math.max(
+                                            0,
+                                            Math.floor(
+                                              Number(it.in_transit_remaining_kg || 0) /
+                                                Number(it.kg_per_bag_snapshot)
+                                            )
+                                          )
                                         )
                                       : it?.in_transit_remaining_kg || ""
                                   );

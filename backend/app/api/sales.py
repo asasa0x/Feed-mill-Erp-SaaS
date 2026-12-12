@@ -342,6 +342,18 @@ def get_customer_detail(customer_id: UUID):
     total_sales_amount = q4(sum((q4(s.total_amount) for s in sos if s.status != "cancelled"), ZERO))
     total_dispatched_kg = q4(sum((q4(d.total_dispatched_kg) for d in dispatches), ZERO))
 
+    from app.models.accounting import CustomerInvoice
+
+    ar_stmt = select(CustomerInvoice.balance_due).where(
+        CustomerInvoice.organization_id == ctx.organization_id,
+        CustomerInvoice.customer_id == cust.id,
+        CustomerInvoice.status.in_(("unpaid", "partially_paid", "overdue")),
+    )
+    ar_clause = _scope_branch_clause(ctx, CustomerInvoice.branch_id)
+    if ar_clause is not None:
+        ar_stmt = ar_stmt.where(ar_clause)
+    outstanding_balance = q4(sum((q4(b) for b in db.session.execute(ar_stmt).scalars().all()), ZERO))
+
     return jsonify(
         {
             "customer": cust.to_dict(order_count=len(sos)),
@@ -350,6 +362,7 @@ def get_customer_detail(customer_id: UUID):
                 "dispatch_count": len(dispatches),
                 "total_sales_amount": str(total_sales_amount),
                 "total_dispatched_kg": str(total_dispatched_kg),
+                "outstanding_balance": str(outstanding_balance),
             },
             "sales_orders": _hydrate_sos(ctx, sos),
             "dispatches": _hydrate_dispatches(ctx, dispatches),

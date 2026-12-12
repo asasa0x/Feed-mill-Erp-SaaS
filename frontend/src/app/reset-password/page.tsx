@@ -3,7 +3,7 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { KeyRound } from "lucide-react";
+import { Eye, EyeOff, KeyRound } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useToast } from "@/components/ToastProvider";
 
@@ -12,6 +12,7 @@ export default function ResetPasswordPage() {
   const { notify } = useToast();
   const [token, setToken] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -80,17 +81,32 @@ export default function ResetPasswordPage() {
             >
               New Password
             </label>
-            <input
-              id="new-password"
-              name="new_password"
-              type="password"
-              required
-              minLength={8}
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="min-h-12 w-full rounded-lg border border-slate-300 px-3"
-            />
+            <div className="relative">
+              <input
+                id="new-password"
+                name="new_password"
+                type={showNewPassword ? "text" : "password"}
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="min-h-12 w-full rounded-lg border border-slate-300 pl-3 pr-11"
+              />
+              <button
+                type="button"
+                aria-pressed={showNewPassword}
+                aria-label={showNewPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowNewPassword((v) => !v)}
+                className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+              >
+                {showNewPassword ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
             <p className="mt-1 text-xs text-slate-500">
               Minimum 8 characters including letters and numbers.
             </p>

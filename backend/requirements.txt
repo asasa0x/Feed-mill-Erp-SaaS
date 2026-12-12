@@ -12,5 +12,6 @@ argon2-cffi==25.1.0
 supabase==2.34.1
 python-dotenv==1.2.2
 gunicorn>=22.0.0
+waitress>=3.0.0
 redis>=5.0.0
 pytest==9.1.1

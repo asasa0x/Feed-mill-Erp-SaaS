@@ -46,13 +46,14 @@ def _branch_scope_filter(ctx: AuthContext, branch_col):
     return branch_col.is_(None)
 
 
-def _parse_iso_dt(raw: str | None) -> datetime | None:
+def _parse_iso_dt(raw: str | None, *, end_of_day: bool = False) -> datetime | None:
     if not raw:
         return None
     try:
         val = raw.strip()
         if len(val) == 10:
-            return datetime.fromisoformat(f"{val}T00:00:00+00:00")
+            suffix = "T23:59:59.999999+00:00" if end_of_day else "T00:00:00+00:00"
+            return datetime.fromisoformat(f"{val}{suffix}")
         dt = datetime.fromisoformat(val.replace("Z", "+00:00"))
         return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except ValueError:
@@ -116,6 +117,10 @@ def inventory_dashboard():
         StockTransfer.organization_id == ctx.organization_id,
         StockTransfer.status.in_(("draft", "dispatched", "in_transit", "partially_received")),
     )
+    src_scope = _branch_scope_filter(ctx, StockTransfer.source_branch_id)
+    dst_scope = _branch_scope_filter(ctx, StockTransfer.destination_branch_id)
+    if src_scope is not None and dst_scope is not None:
+        transfer_stmt = transfer_stmt.where(src_scope | dst_scope)
     pending_transfers = int(db.session.execute(transfer_stmt).scalar_one())
 
     # Recent posted stock movements
@@ -204,7 +209,7 @@ def inventory_dashboard():
 def stock_ledger():
     ctx: AuthContext = g.auth
     date_from = _parse_iso_dt(request.args.get("date_from"))
-    date_to = _parse_iso_dt(request.args.get("date_to"))
+    date_to = _parse_iso_dt(request.args.get("date_to"), end_of_day=True)
     branch_id = request.args.get("branch_id")
     warehouse_id = request.args.get("warehouse_id")
     product_id = request.args.get("product_id")
@@ -349,7 +354,7 @@ def stock_ledger():
 def get_inventory_report(report_type: str):
     ctx: AuthContext = g.auth
     date_from = _parse_iso_dt(request.args.get("date_from"))
-    date_to = _parse_iso_dt(request.args.get("date_to"))
+    date_to = _parse_iso_dt(request.args.get("date_to"), end_of_day=True)
     district_id = request.args.get("district_id")
     branch_id = request.args.get("branch_id")
     warehouse_id = request.args.get("warehouse_id")
@@ -616,6 +621,10 @@ def get_inventory_report(report_type: str):
 
     if report_type == "stock_transfers":
         stmt = select(StockTransfer).where(StockTransfer.organization_id == ctx.organization_id)
+        src_scope = _branch_scope_filter(ctx, StockTransfer.source_branch_id)
+        dst_scope = _branch_scope_filter(ctx, StockTransfer.destination_branch_id)
+        if src_scope is not None and dst_scope is not None:
+            stmt = stmt.where(src_scope | dst_scope)
         if date_from:
             stmt = stmt.where(StockTransfer.created_at >= date_from)
         if date_to:

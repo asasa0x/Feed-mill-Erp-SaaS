@@ -10,13 +10,13 @@ const REPORT_TABS = [
   { id: "current_stock", label: "Current Stock" },
   { id: "raw_materials", label: "Raw Materials" },
   { id: "finished_products", label: "Finished Products" },
-  { id: "branch_wise", label: "Branch-Wise" },
-  { id: "warehouse_wise", label: "Warehouse-Wise" },
+  { id: "branch_wise", label: "By Branch" },
+  { id: "warehouse_wise", label: "By Warehouse" },
   { id: "low_stock", label: "Low Stock" },
   { id: "stock_movement", label: "Stock Movement" },
   { id: "stock_adjustments", label: "Adjustments" },
   { id: "stock_transfers", label: "Transfers" },
-  { id: "stock_valuation", label: "Verified Cost Valuation" },
+  { id: "stock_valuation", label: "Stock Valuation" },
 ];
 
 export default function InventoryReportsPage() {
@@ -82,9 +82,9 @@ export default function InventoryReportsPage() {
 
   const columns =
     reportData && reportData.rows.length > 0
-      ? Object.keys(reportData.rows[0])
-          .filter((k) => !k.endsWith("_id") && k !== "id" && k !== "items" && k !== "organization_id")
-          .slice(0, 8)
+      ? Object.keys(reportData.rows[0]).filter(
+          (k) => !k.endsWith("_id") && k !== "id" && k !== "items" && k !== "organization_id"
+        )
       : [];
 
   return (
@@ -96,7 +96,7 @@ export default function InventoryReportsPage() {
             Inventory Reports
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Scoped operational reports reconciled directly against posted stock transactions.
+            Operational stock reports by product, branch, warehouse, and valuation.
           </p>
         </div>
         <div className="flex items-center gap-3">

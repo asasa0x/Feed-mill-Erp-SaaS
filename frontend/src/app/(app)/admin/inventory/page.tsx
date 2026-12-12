@@ -140,7 +140,7 @@ export default function InventoryDashboardPage() {
             Inventory Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Live multi-branch feed mill inventory balances reconciled in authoritative KG and physical bags.
+            Real-time inventory balances tracked in kilograms and bags across branches.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

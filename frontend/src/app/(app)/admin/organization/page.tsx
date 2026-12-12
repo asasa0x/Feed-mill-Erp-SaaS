@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { Building2, Save } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
@@ -133,7 +134,7 @@ export default function OrganizationSettingsPage() {
         {org && (
           <StatusBadge
             active={org.status === "active"}
-            label={org.status.toUpperCase()}
+            label={org.status.charAt(0).toUpperCase() + org.status.slice(1)}
           />
         )}
       </div>
@@ -346,31 +347,36 @@ export default function OrganizationSettingsPage() {
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-900">
               <Building2 className="h-4 w-4 text-emerald-800" aria-hidden="true" />
-              Tenant Metadata
+              Subscription &amp; Account
             </h2>
             <dl className="mt-4 space-y-2.5 text-sm">
               <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Slug</dt>
+                <dt className="text-slate-500">Account ID</dt>
                 <dd className="font-mono text-xs text-slate-800">{org?.slug}</dd>
               </div>
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500">Plan</dt>
                 <dd className="font-semibold capitalize text-slate-800">
-                  {(sub?.plan_code || "starter_trial").replace("_", " ")}
+                  {sub?.plan_code === "starter_trial"
+                    ? "Standard"
+                    : (sub?.plan_code || "Standard").replace(/_/g, " ")}
                 </dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Branch Quota</dt>
+                <dt className="text-slate-500">Branch Limit</dt>
                 <dd className="text-slate-800">{sub?.max_branches ?? 10}</dd>
               </div>
               <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">User Quota</dt>
+                <dt className="text-slate-500">User Limit</dt>
                 <dd className="text-slate-800">{sub?.max_users ?? 50}</dd>
               </div>
             </dl>
-            <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-              Subscription schema is provisioned in Phase 1. Self-service billing
-              is scheduled for a future phase.
+            <p className="mt-4 rounded-lg bg-emerald-50 p-3 text-xs text-emerald-900">
+              Manage plan upgrades, usage limits, and downloadable PDF invoices in{" "}
+              <Link href="/admin/billing" className="font-semibold underline">
+                Subscription &amp; Billing
+              </Link>
+              .
             </p>
           </div>
         </aside>

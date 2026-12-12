@@ -7,7 +7,7 @@ export default function SalesReportsPage() {
   return (
     <CommercialReportView
       title="Sales Reports"
-      subtitle="Database-derived sales order totals, customer-wise and product-wise sales, pending orders, dispatch history, and branch-wise comparisons."
+      subtitle="Analyze sales orders, customer and product performance, dispatches, and branch comparisons."
       apiBasePath="/api/v1/commercial/sales-reports"
       tabs={[
         { key: "sales-summary", label: "Sales Summary" },

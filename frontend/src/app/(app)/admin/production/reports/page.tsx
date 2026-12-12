@@ -93,7 +93,10 @@ export default function ProductionReportsPage() {
     }
   }
 
-  const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+  const columns =
+    rows.length > 0
+      ? Object.keys(rows[0]).filter((k) => !k.endsWith("_id") && k !== "id")
+      : [];
   const visibleTabs = REPORT_TABS.filter((t) => t.key !== "costs" || canViewCosts);
 
   return (

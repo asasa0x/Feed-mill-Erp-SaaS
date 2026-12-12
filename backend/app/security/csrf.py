@@ -23,6 +23,22 @@ def validate_csrf_if_cookie_auth():
         return None
     if request.path.startswith("/api/v1/saas/webhooks/"):
         return None
+    if request.path == "/api/v1/auth/refresh":
+        origin = (request.headers.get("Origin") or "").rstrip("/")
+        allowed_origins = current_app.config.get("CORS_ALLOWED_ORIGINS", [])
+        if origin and allowed_origins and origin not in allowed_origins:
+            return (
+                jsonify(
+                    {
+                        "error": {
+                            "code": "CSRF_ORIGIN_REJECTED",
+                            "message": "Request origin is not permitted.",
+                        }
+                    }
+                ),
+                403,
+            )
+        return None
 
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):

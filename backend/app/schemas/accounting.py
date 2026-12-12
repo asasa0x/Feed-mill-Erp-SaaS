@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 AccountCategory = Literal["assets", "liabilities", "equity", "revenue", "cogs", "expenses"]
@@ -189,6 +189,15 @@ class SupplierInvoiceCreateSchema(BaseModel):
     items: list[InvoiceLineInputSchema] = Field(min_length=1)
 
 
+class SupplierInvoiceUpdateSchema(BaseModel):
+    supplier_bill_number: str | None = Field(default=None, max_length=100)
+    invoice_date: date | None = None
+    due_date: date | None = None
+    discount_amount: Decimal | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=1000)
+    items: list[InvoiceLineInputSchema] | None = Field(default=None, min_length=1)
+
+
 class SupplierCreditNoteCreateSchema(BaseModel):
     branch_id: UUID
     supplier_id: UUID
@@ -226,6 +235,14 @@ class CustomerInvoiceCreateSchema(BaseModel):
     idempotency_key: str | None = Field(default=None, max_length=120)
     post_immediately: bool = True
     items: list[InvoiceLineInputSchema] = Field(min_length=1)
+
+
+class CustomerInvoiceUpdateSchema(BaseModel):
+    invoice_date: date | None = None
+    due_date: date | None = None
+    discount_amount: Decimal | None = Field(default=None, ge=0)
+    notes: str | None = Field(default=None, max_length=1000)
+    items: list[InvoiceLineInputSchema] | None = Field(default=None, min_length=1)
 
 
 class CustomerCreditNoteCreateSchema(BaseModel):
@@ -360,4 +377,53 @@ class PayrollPaymentCreateSchema(BaseModel):
     payment_method: PaymentMethod = "bank_transfer"
     reference_number: str | None = Field(default=None, max_length=120)
     notes: str | None = Field(default=None, max_length=500)
+    idempotency_key: str | None = Field(default=None, max_length=120)
+
+
+# ============================================================================
+# KHATA (PARTY LEDGER) STRICT PAYLOAD SCHEMAS
+# ============================================================================
+
+
+class SupplierOpeningBalanceSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Decimal = Field(ge=0)
+    balance_type: Literal["payable", "advance"] = "payable"
+    as_of_date: date | None = None
+    branch_id: UUID | None = None
+
+
+class CustomerOpeningBalanceSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: Decimal = Field(ge=0)
+    balance_type: Literal["receivable", "advance"] = "receivable"
+    as_of_date: date | None = None
+    branch_id: UUID | None = None
+
+
+class KhataAdvanceAllocationSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    payment_id: UUID
+    invoice_id: UUID
+    amount: Decimal = Field(gt=0)
+    allocation_date: date | None = None
+    notes: str | None = Field(default=None, max_length=1000)
+
+
+class KhataPaymentCreateSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    branch_id: UUID
+    invoice_id: UUID | None = None
+    cash_bank_account_id: UUID
+    payment_date: date
+    amount: Decimal = Field(gt=0)
+    payment_method: PaymentMethod = "bank_transfer"
+    reference_number: str | None = Field(default=None, max_length=120)
+    cheque_number: str | None = Field(default=None, max_length=80)
+    cheque_date: date | None = None
+    notes: str | None = Field(default=None, max_length=1000)
     idempotency_key: str | None = Field(default=None, max_length=120)

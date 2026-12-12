@@ -287,6 +287,17 @@ def receive_purchase_order_goods(
             "po_status": po.status,
         },
     )
+    # Safe, idempotent Khata / AP invoice auto-generation (never blocks stock receiving)
+    if total_rec_kg > ZERO:
+        db.session.flush()
+        nested_inv = db.session.begin_nested()
+        try:
+            from app.services.khata_service import auto_generate_supplier_invoice_for_receipt
+
+            auto_generate_supplier_invoice_for_receipt(ctx, receipt.id)
+            nested_inv.commit()
+        except Exception:
+            nested_inv.rollback()
     return receipt
 
 
@@ -472,4 +483,15 @@ def dispatch_sales_order_goods(
             "so_status": so.status,
         },
     )
+    # Safe, idempotent Khata / AR invoice auto-generation (never blocks stock dispatch)
+    if total_disp_kg > ZERO:
+        db.session.flush()
+        nested_inv = db.session.begin_nested()
+        try:
+            from app.services.khata_service import auto_generate_customer_invoice_for_dispatch
+
+            auto_generate_customer_invoice_for_dispatch(ctx, dispatch.id)
+            nested_inv.commit()
+        except Exception:
+            nested_inv.rollback()
     return dispatch

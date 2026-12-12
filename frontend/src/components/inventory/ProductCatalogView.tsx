@@ -98,15 +98,15 @@ export function ProductCatalogView({
       category_id: firstActiveCat?.id || "",
       sku: "",
       name: "",
-      feed_type: productType === "finished_product" ? "Broiler Starter" : "",
+      feed_type: "",
       description: "",
       default_unit_code: productType === "finished_product" ? "BAG" : "KG",
       default_bag_weight_kg: "50",
       min_stock_kg: "0",
       max_stock_kg: "",
-      reorder_level_kg: "500",
+      reorder_level_kg: "0",
       allow_loose_kg: true,
-      extra_bag_weights: productType === "finished_product" ? "25, 40, 50" : "50",
+      extra_bag_weights: "",
     });
     setModalOpen(true);
   }

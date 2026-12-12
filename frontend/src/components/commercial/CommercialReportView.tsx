@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { BarChart3, Download } from "lucide-react";
 import { API_BASE, ApiError, apiRequest, getStoredToken } from "@/lib/api";
 import type { Branch } from "@/lib/types";
+import { useAuth } from "@/lib/auth-context";
 import { useToast } from "@/components/ToastProvider";
 
 interface ReportTab {
@@ -24,6 +25,7 @@ export function CommercialReportView({
   apiBasePath,
   tabs,
 }: CommercialReportViewProps) {
+  const { session } = useAuth();
   const { notify } = useToast();
   const [activeTab, setActiveTab] = useState(tabs[0]?.key || "");
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -36,12 +38,13 @@ export function CommercialReportView({
 
   const loadBranches = useCallback(async () => {
     try {
-      const res = await apiRequest<{ branches: Branch[] }>("/api/v1/branches");
+      const endpoint = session?.module === "accountant" ? "/api/v1/accountant/branches" : "/api/v1/branches";
+      const res = await apiRequest<{ branches: Branch[] }>(endpoint);
       setBranches(res.branches);
     } catch {
-      // Accountant or restricted scope may not call /api/v1/branches
+      // Restricted scope may not list branches
     }
-  }, []);
+  }, [session?.module]);
 
   const loadReport = useCallback(async () => {
     if (!activeTab) return;

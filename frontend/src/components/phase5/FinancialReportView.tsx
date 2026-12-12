@@ -96,7 +96,10 @@ export function FinancialReportView({
     }
   };
 
-  const columns = data && data.rows.length > 0 ? Object.keys(data.rows[0]) : [];
+  const columns =
+    data && data.rows.length > 0
+      ? Object.keys(data.rows[0]).filter((k) => !k.endsWith("_id") && k !== "id")
+      : [];
   const label = ALL_18_REPORTS.find((r) => r.key === reportKey)?.label || reportKey;
 
   return (
@@ -108,7 +111,7 @@ export function FinancialReportView({
             {title || label}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {subtitle || "Derived strictly from posted double-entry General Ledger and verified financial sub-ledgers."}
+            {subtitle || "Generated from posted journal entries and financial ledgers."}
           </p>
         </div>
         <div className="flex gap-2">
@@ -182,7 +185,7 @@ export function FinancialReportView({
 
       <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">Generating report from posted ledger...</div>
+          <div className="p-8 text-center text-sm text-slate-500">Loading report...</div>
         ) : !data || data.rows.length === 0 ? (
           <div className="p-10 text-center text-sm text-slate-500">No posted financial records found for this report and filter range.</div>
         ) : (

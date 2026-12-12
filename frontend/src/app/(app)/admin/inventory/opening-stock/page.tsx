@@ -94,7 +94,7 @@ export default function OpeningStockPage() {
           notes: form.notes.trim() || undefined,
         },
       });
-      notify("success", "Opening stock posted to immutable ledger.");
+      notify("success", "Opening stock posted.");
       setConfirmOpen(false);
       setForm((prev) => ({
         ...prev,
@@ -287,7 +287,7 @@ export default function OpeningStockPage() {
 
           <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
             <span>
-              Equivalent Authoritative Stock:{" "}
+              Total Stock Equivalent:{" "}
               <strong className="font-mono text-emerald-900">{eqKg} KG</strong>
             </span>
             <button
@@ -357,7 +357,7 @@ export default function OpeningStockPage() {
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Post immutable opening stock?"
+        title="Post opening stock?"
         description={`Record ${eqKg} KG opening stock for ${selectedProd?.name || "selected product"} (Ref: ${form.reference_number}). Duplicate opening entries for the same product and warehouse are prohibited.`}
         confirmLabel="Post Opening Stock"
         destructive={false}

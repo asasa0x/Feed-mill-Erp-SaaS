@@ -134,7 +134,11 @@ export function CashBankView({ mode = "accounts" }: { mode?: "accounts" | "recon
     }
   };
 
-  const visibleTxs = mode === "reconciliation" ? txs : txs;
+  const bankAccountIds = new Set(accounts.filter((a) => a.account_type === "bank").map((a) => a.id));
+  const visibleTxs =
+    mode === "reconciliation"
+      ? txs.filter((t) => bankAccountIds.size === 0 || bankAccountIds.has(t.cash_bank_account_id))
+      : txs;
 
   return (
     <div className="space-y-6">

@@ -104,7 +104,7 @@ export default function ProductCategoriesPage() {
             Product Categories
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Configure organization-owned categories for Raw Materials and Finished Feed Products.
+            Organize raw materials and finished feed products into categories.
           </p>
         </div>
         {canManage && (

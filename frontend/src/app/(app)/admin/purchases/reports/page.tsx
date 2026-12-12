@@ -7,7 +7,7 @@ export default function PurchaseReportsPage() {
   return (
     <CommercialReportView
       title="Purchase Reports"
-      subtitle="Database-derived purchase order summaries, supplier totals, goods receiving, partial receipts, and cross-branch purchase vs sales analytics."
+      subtitle="Analyze purchase orders, supplier totals, goods receiving, and branch procurement trends."
       apiBasePath="/api/v1/commercial/reports"
       tabs={[
         { key: "purchase-summary", label: "Purchase Summary" },

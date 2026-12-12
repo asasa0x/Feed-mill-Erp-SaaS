@@ -26,6 +26,7 @@ def test_organization_registration_profile_and_cross_org_rejection(client):
             "organization_name": "Duplicate Mill",
             "owner_full_name": "Dup Owner",
             "owner_email": "owner@indus-org.feedmill.com",
+            "owner_phone": "0300-1234567",
             "password": "ValidPassword1",
         },
     )
@@ -67,3 +68,64 @@ def test_organization_registration_profile_and_cross_org_rejection(client):
     )
     assert cross_write.status_code == 403
     assert cross_write.get_json()["error"]["code"] == "CROSS_TENANT_FORBIDDEN"
+
+
+import pytest
+
+_VALID_REGISTRATION = {
+    "organization_name": "Validation Feeds Ltd.",
+    "owner_full_name": "Tariq Mahmood",
+    "owner_email": "owner@validation-feeds.example.com",
+    "owner_phone": "+92-300-1234567",
+    "password": "StrongPass123",
+    "country": "Pakistan",
+    "currency": "PKR",
+    "timezone": "Asia/Karachi",
+}
+
+
+@pytest.mark.parametrize(
+    "override, bad_field",
+    [
+        ({"organization_name": ""}, "organization_name"),
+        ({"organization_name": "<b>"}, "organization_name"),
+        ({"organization_name": "12345"}, "organization_name"),
+        ({"owner_full_name": ""}, "owner_full_name"),
+        ({"owner_full_name": "Tariq123"}, "owner_full_name"),
+        ({"owner_full_name": "T"}, "owner_full_name"),
+        ({"owner_email": "not-an-email"}, "owner_email"),
+        ({"owner_email": ""}, "owner_email"),
+        ({"owner_phone": ""}, "owner_phone"),
+        ({"owner_phone": "abc123"}, "owner_phone"),
+        ({"owner_phone": "12345"}, "owner_phone"),
+        ({"owner_phone": "+92-200-1234567"}, "owner_phone"),
+        ({"password": "short1"}, "password"),
+        ({"password": "onlyletters"}, "password"),
+        ({"password": "12345678"}, "password"),
+        ({"registration_number": "@@##"}, "registration_number"),
+        ({"country": "P4k"}, "country"),
+        ({"currency": "XYZ"}, "currency"),
+        ({"timezone": "Mars/Base"}, "timezone"),
+    ],
+)
+def test_registration_rejects_invalid_direct_requests(client, override, bad_field):
+    body = {**_VALID_REGISTRATION, **override}
+    resp = client.post("/api/v1/auth/register", json=body)
+    assert resp.status_code == 422, resp.get_json()
+    assert bad_field in str(resp.get_json())
+
+
+def test_registration_rejects_missing_required_and_unknown_fields(client):
+    for field in ("organization_name", "owner_full_name", "owner_email", "owner_phone", "password"):
+        body = {k: v for k, v in _VALID_REGISTRATION.items() if k != field}
+        assert client.post("/api/v1/auth/register", json=body).status_code == 422, field
+    assert client.post("/api/v1/auth/register", json={}).status_code == 422
+    extra = {**_VALID_REGISTRATION, "is_platform_super_admin": True}
+    assert client.post("/api/v1/auth/register", json=extra).status_code == 422
+
+
+def test_registration_accepts_valid_payload_and_normalizes_phone(client):
+    body = {**_VALID_REGISTRATION, "owner_phone": "0300 1234567", "legal_name": "", "registration_number": ""}
+    resp = client.post("/api/v1/auth/register", json=body)
+    assert resp.status_code == 201, resp.get_json()
+    assert resp.get_json()["user"]["phone"] == "+92-300-1234567"

@@ -76,6 +76,7 @@ from app.models.accounting import (
     FiscalYear,
     JournalEntry,
     JournalEntryLine,
+    PartyAdvanceAllocation,
     PayrollPayment,
     PayrollRun,
     PayrollRunItem,

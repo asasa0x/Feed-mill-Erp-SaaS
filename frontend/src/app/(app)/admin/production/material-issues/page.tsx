@@ -101,7 +101,7 @@ export default function MaterialIssuesPage() {
         `/api/v1/production/batches/${reverseTarget.batch_id}/material-issues/${reverseTarget.id}/reverse`,
         { method: "POST", body: { reason: "Reversed incorrect material issue" } }
       );
-      notify("success", "Material issue reversed via compensating stock ledger transaction.");
+      notify("success", "Material issue reversed and stock returned to warehouse.");
       setReverseTarget(null);
       await loadData();
     } catch (err) {
@@ -118,7 +118,7 @@ export default function MaterialIssuesPage() {
           Material Issue to Production
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Issue raw materials from branch warehouses into active production batches using Phase 2 transactional stock ledger services.
+          Issue raw materials from branch warehouses to active production batches.
         </p>
       </div>
 

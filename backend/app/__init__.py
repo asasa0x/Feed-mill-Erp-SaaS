@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from flask import Flask, jsonify
+import gzip
+
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from sqlalchemy.exc import InterfaceError, OperationalError
 from werkzeug.exceptions import HTTPException
@@ -63,6 +65,22 @@ def create_app(config_object=BaseConfig) -> Flask:
             response.headers.setdefault(
                 "Strict-Transport-Security", "max-age=63072000; includeSubDomains"
             )
+        # Lightweight gzip compression for larger JSON/CSV API payloads
+        if (
+            not response.direct_passthrough
+            and response.status_code >= 200
+            and response.status_code < 300
+            and "Content-Encoding" not in response.headers
+            and "gzip" in request.headers.get("Accept-Encoding", "").lower()
+            and (response.mimetype or "").startswith(("application/json", "text/"))
+        ):
+            raw = response.get_data()
+            if len(raw) >= 1024:
+                compressed = gzip.compress(raw, compresslevel=4)
+                response.set_data(compressed)
+                response.headers["Content-Encoding"] = "gzip"
+                response.headers["Content-Length"] = str(len(compressed))
+                response.vary.add("Accept-Encoding")
         return response
 
     for bp in ALL_BLUEPRINTS:

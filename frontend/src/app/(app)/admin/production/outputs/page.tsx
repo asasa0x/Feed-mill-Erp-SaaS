@@ -64,6 +64,12 @@ export default function ProductionOutputsPage() {
   const pkgs = (prod?.packagings || []).filter((pk) => pk.is_active);
   const selPkg = pkgs.find((pk) => pk.id === form.packaging_id) || pkgs[0] || null;
 
+  useEffect(() => {
+    if (prod && pkgs.length === 0 && form.input_unit === "BAG") {
+      setForm((prev) => ({ ...prev, input_unit: "KG", packaging_id: "" }));
+    }
+  }, [prod, pkgs.length, form.input_unit]);
+
   async function submitOutput(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);

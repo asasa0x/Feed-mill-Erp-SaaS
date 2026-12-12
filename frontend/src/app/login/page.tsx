@@ -11,6 +11,7 @@ import { useToast } from "@/components/ToastProvider";
 
 interface LoginResponse extends SessionData {
   access_token: string;
+  refresh_token?: string;
   token_type: string;
   expires_in: number;
 }
@@ -46,13 +47,17 @@ export default function LoginPage() {
         skipAuth: true,
         body: { email: email.trim(), password },
       });
-      establishSession(res.access_token, {
-        user: res.user,
-        organization: res.organization,
-        module: res.module,
-        scope_level: res.scope_level,
-        permissions: res.permissions,
-      });
+      establishSession(
+        res.access_token,
+        {
+          user: res.user,
+          organization: res.organization,
+          module: res.module,
+          scope_level: res.scope_level,
+          permissions: res.permissions,
+        },
+        res.refresh_token
+      );
       notify("success", `Welcome back, ${res.user.full_name}`);
       router.replace(res.module === "accountant" ? "/accountant" : "/admin");
     } catch (err) {
@@ -108,7 +113,7 @@ export default function LoginPage() {
             FeedMill ERP
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Multi-Branch Feed Mill &amp; Inventory SaaS Platform
+            Feed Mill Operations &amp; Accounting Platform
           </p>
         </div>
 
@@ -119,8 +124,7 @@ export default function LoginPage() {
                 Sign in to your organization
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                Admin and Accountant users authenticate with their organization
-                credentials.
+                Enter your work email and password to continue.
               </p>
 
               {error && (
@@ -247,7 +251,7 @@ export default function LoginPage() {
                 </h2>
               </div>
               <p className="mt-1 text-sm text-slate-500">
-                Enter your account email and we will initiate password recovery.
+                Enter your work email to receive password reset instructions.
               </p>
 
               {forgotStatus && (

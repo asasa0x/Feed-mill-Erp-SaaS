@@ -1,19 +1,25 @@
 import os
 from logging.config import fileConfig
+from pathlib import Path
 
 from alembic import context
 from dotenv import load_dotenv
 from sqlalchemy import engine_from_config, pool
 
-load_dotenv()
+_BACKEND_ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(_BACKEND_ENV_FILE)
 
 config = context.config
 if config.config_file_name is not None and os.path.exists(config.config_file_name):
     fileConfig(config.config_file_name)
 
-db_url = os.getenv("DATABASE_URL") or config.get_main_option("sqlalchemy.url")
+db_url = (
+    os.getenv("DATABASE_URL")
+    or config.get_main_option("sqlalchemy.url")
+    or "postgresql+psycopg2://postgres:postgres@127.0.0.1:54329/postgres"
+)
 if db_url:
-    config.set_main_option("sqlalchemy.url", db_url)
+    config.set_main_option("sqlalchemy.url", db_url.replace("%", "%%"))
 
 target_metadata = None
 

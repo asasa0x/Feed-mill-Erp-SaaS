@@ -78,7 +78,7 @@ export default function MaterialRequirementsPage() {
           Material Requirements &amp; Availability
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Calculate exact raw material requirements against live Phase 2 warehouse stock balances and identify shortages before approving production.
+          Calculate raw material requirements against current warehouse stock and identify shortages before approving production.
         </p>
       </div>
 

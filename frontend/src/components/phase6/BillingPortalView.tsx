@@ -9,8 +9,10 @@ import {
   CreditCard,
   Download,
   Gauge,
+  Printer,
   ReceiptText,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
@@ -152,31 +154,38 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
   const [bCompany, setBCompany] = useState("");
   const [bTax, setBTax] = useState("");
   const [bAddr, setBAddr] = useState("");
+  const [bAutoRenew, setBAutoRenew] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [subRes, plansRes, invRes, payRes, histRes, notifRes] = await Promise.all([
-        apiRequest<{ subscription: SubscriptionData; usage: UsageData; payment_provider: { active_provider: string; mode: string } }>("/api/v1/saas/subscription"),
-        apiRequest<{ plans: PlanItem[] }>("/api/v1/saas/plans"),
+      const [subRes, usageRes, plansRes, invRes, payRes, histRes, notifRes] = await Promise.all([
+        apiRequest<{ subscription: SubscriptionData; usage: UsageData; payment_provider: { active_provider: string; mode: string } }>("/api/v1/saas/subscription").catch(() => null),
+        apiRequest<{ usage: UsageData }>("/api/v1/saas/usage").catch(() => null),
+        apiRequest<{ plans: PlanItem[] }>("/api/v1/saas/plans").catch(() => ({ plans: [] })),
         apiRequest<{ invoices: InvoiceItem[] }>("/api/v1/saas/invoices").catch(() => ({ invoices: [] })),
         apiRequest<{ payments: PaymentItem[] }>("/api/v1/saas/payments").catch(() => ({ payments: [] })),
         apiRequest<{ history: HistoryItem[] }>("/api/v1/saas/history").catch(() => ({ history: [] })),
         apiRequest<{ notifications: NotifItem[] }>("/api/v1/saas/notifications").catch(() => ({ notifications: [] })),
       ]);
-      setSub(subRes.subscription);
-      setUsage(subRes.usage);
-      setProviderInfo(subRes.payment_provider);
+      if (subRes) {
+        setSub(subRes.subscription);
+        setUsage(subRes.usage);
+        setProviderInfo(subRes.payment_provider);
+        setBEmail(subRes.subscription.billing_email || "");
+        setBCompany(subRes.subscription.billing_company_name || "");
+        setBTax(subRes.subscription.billing_tax_id || "");
+        setBAddr(subRes.subscription.billing_address || "");
+        setBAutoRenew(Boolean(subRes.subscription.auto_renew));
+      } else if (usageRes) {
+        setUsage(usageRes.usage);
+      }
       setPlans(plansRes.plans);
       setInvoices(invRes.invoices);
       setPayments(payRes.payments);
       setHistory(histRes.history);
       setNotifications(notifRes.notifications);
-      setBEmail(subRes.subscription.billing_email || "");
-      setBCompany(subRes.subscription.billing_company_name || "");
-      setBTax(subRes.subscription.billing_tax_id || "");
-      setBAddr(subRes.subscription.billing_address || "");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Failed to load subscription & billing data.");
     } finally {
@@ -234,6 +243,8 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
 
   const saveBillingProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
+    setNotice(null);
     try {
       await apiRequest("/api/v1/saas/billing-profile", {
         method: "PATCH",
@@ -242,6 +253,7 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
           billing_company_name: bCompany || null,
           billing_tax_id: bTax || null,
           billing_address: bAddr || null,
+          auto_renew: bAutoRenew,
         },
       });
       setNotice("Organization billing profile updated.");
@@ -255,16 +267,21 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
     setError(null);
     setNotice(null);
     try {
-      const co = await apiRequest<{ payment: PaymentItem }>("/api/v1/saas/payments/checkout", {
+      const provider = providerInfo?.active_provider || "sandbox";
+      const co = await apiRequest<{ payment: PaymentItem; checkout_url?: string | null }>("/api/v1/saas/payments/checkout", {
         method: "POST",
-        body: { subscription_invoice_id: inv.id, provider: "sandbox" },
+        body: { subscription_invoice_id: inv.id, provider },
       });
+      if (provider !== "sandbox" && co.checkout_url) {
+        window.location.href = co.checkout_url;
+        return;
+      }
       if (co.payment.checkout_session_id) {
         const ver = await apiRequest<{ payment: PaymentItem }>("/api/v1/saas/payments/verify", {
           method: "POST",
           body: { checkout_session_id: co.payment.checkout_session_id, simulate_outcome: "succeeded" },
         });
-        setNotice(`Sandbox payment verified server-side (${ver.payment.receipt_number}). Invoice marked PAID and subscription activated.`);
+        setNotice(`Payment confirmed (${ver.payment.receipt_number}). Invoice marked paid and subscription activated.`);
       }
       await load();
     } catch (err) {
@@ -272,7 +289,25 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
     }
   };
 
-  const downloadPdf = async (path: string, filename: string) => {
+  const handleRefund = async (p: PaymentItem) => {
+    const reason = window.prompt(`Refund payment ${p.receipt_number || p.id}? Enter audit reason:`);
+    if (reason === null) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/v1/saas/payments/${p.id}/refund`, {
+        method: "POST",
+        body: { reason: reason.trim() || "Billing refund requested" },
+      });
+      setNotice("Payment refunded and recorded in billing history.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Refund failed.");
+    }
+  };
+
+  const downloadPdf = async (path: string, filename: string, printMode = false) => {
+    setError(null);
     try {
       const token = getStoredToken();
       const res = await fetch(`${API_BASE}${path}`, {
@@ -282,19 +317,41 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
       if (!res.ok) throw new Error("Download failed");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
+      if (printMode) {
+        const win = window.open(url, "_blank");
+        if (win) win.addEventListener("load", () => win.print());
+      } else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
     } catch {
-      setError("Unable to download PDF document.");
+      setError("Unable to download or print PDF document.");
     }
   };
 
   const markRead = async (id: string) => {
-    await apiRequest(`/api/v1/saas/notifications/${id}/read`, { method: "POST" });
-    await load();
+    setError(null);
+    try {
+      await apiRequest(`/api/v1/saas/notifications/${id}/read`, { method: "POST" });
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to mark notification as read.");
+    }
+  };
+
+  const retryNotification = async (id: string) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/v1/saas/notifications/${id}/retry`, { method: "POST" });
+      setNotice("Notification delivery retry executed.");
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to retry notification.");
+    }
   };
 
   const titles: Record<BillingMode, string> = {
@@ -304,11 +361,46 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
     invoices: "Subscription Invoices & Payment History",
     usage: "Plan Usage & Resource Limits",
     notifications: "Platform Notifications",
-    accountant: "SaaS Subscription & Billing (Read-Only)",
+    accountant: "Subscription & Billing",
   };
 
+  const formatPlanName = (planCode?: string | null, planName?: string | null) => {
+    if (planCode === "starter_trial") return "Standard";
+    if (planName && planName.toLowerCase() !== "free / trial") return planName;
+    if (!planCode) return "Standard";
+    return planCode.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
+  const formatSubStatus = (status?: string | null) => {
+    const map: Record<string, string> = {
+      trialing: "Active",
+      active: "Active",
+      past_due: "Past Due",
+      cancelled: "Cancelled",
+      suspended: "Suspended",
+    };
+    if (!status) return "Active";
+    return map[status.toLowerCase()] || status.replace(/_/g, " ");
+  };
+
+  const formatFeatureLabel = (key: string) => {
+    const map: Record<string, string> = {
+      inventory: "Inventory Management",
+      production: "Production & Formulas",
+      purchases: "Purchasing & Suppliers",
+      sales: "Sales & Dispatch",
+      accounting: "Accounting & General Ledger",
+      payroll: "HR & Payroll",
+      advanced_reports: "Advanced Financial Reports",
+      priority_support: "Priority Support",
+    };
+    return map[key] || key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
+  const visiblePlans = plans.filter((p) => p.code !== "starter_trial");
+
   if (loading) {
-    return <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading subscription & billing portal...</div>;
+    return <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading subscription and billing details...</div>;
   }
 
   return (
@@ -320,14 +412,33 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
             {titles[mode]}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Multi-tenant SaaS plan management, verified billing, usage limits, and downloadable PDF invoices.
+            Manage your subscription plan, usage limits, billing history, and downloadable PDF invoices.
           </p>
         </div>
-        {providerInfo && (
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-900">
-            Gateway: {providerInfo.active_provider.toUpperCase()} ({providerInfo.mode.toUpperCase()} MODE)
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === "dashboard" && canManageSub && (
+            <>
+              <Link
+                href="/admin/billing/plans"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-emerald-800 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-900"
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                Plans &amp; Upgrades
+              </Link>
+              <Link
+                href="/admin/billing/subscription"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Manage Billing Profile
+              </Link>
+            </>
+          )}
+          {providerInfo && providerInfo.mode === "live" && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-800">
+              Billing Active · {providerInfo.active_provider.charAt(0).toUpperCase() + providerInfo.active_provider.slice(1)}
+            </span>
+          )}
+        </div>
       </div>
 
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error}</div>}
@@ -350,8 +461,10 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <p className="text-xs font-semibold uppercase text-slate-500">Current Plan</p>
-            <p className="mt-1 text-xl font-bold text-slate-900">{sub.plan?.name || sub.plan_code}</p>
-            <p className="mt-1 text-xs uppercase text-emerald-700">{sub.status} · {sub.billing_cycle}</p>
+            <p className="mt-1 text-xl font-bold text-slate-900">{formatPlanName(sub.plan_code, sub.plan?.name)}</p>
+            <p className="mt-1 text-xs font-medium capitalize text-emerald-700">
+              {formatSubStatus(sub.status)} · {sub.billing_cycle}
+            </p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
             <p className="text-xs font-semibold uppercase text-slate-500">Users Capacity</p>
@@ -364,7 +477,9 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
             <p className="mt-1 text-xs text-slate-500">{usage.branches.remaining} remaining</p>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-            <p className="text-xs font-semibold uppercase text-slate-500">Next Billing / Trial End</p>
+            <p className="text-xs font-semibold uppercase text-slate-500">
+              Next Billing Date
+            </p>
             <p className="mt-1 font-mono text-sm font-bold text-slate-900">
               {(sub.next_billing_date || sub.trial_ends_at || "—").slice(0, 10)}
             </p>
@@ -373,8 +488,8 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
         </div>
       )}
 
-      {/* Plans & Side-by-Side Comparison */}
-      {(mode === "plans" || mode === "dashboard") && (
+      {/* Plans & Side-by-Side Comparison (Dedicated Plans Page Only) */}
+      {mode === "plans" && (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-bold text-slate-900">Available Subscription Plans</h2>
@@ -388,8 +503,8 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
             </div>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {plans.map((p) => {
+          <div className="grid gap-4 md:grid-cols-3">
+            {visiblePlans.map((p) => {
               const isCurrent = sub?.plan_code === p.code;
               const price = billingCycle === "yearly" ? p.yearly_price : p.monthly_price;
               return (
@@ -411,7 +526,7 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
                       {Object.entries(p.features || {}).map(([fk, enabled]) => (
                         <li key={fk} className={`flex items-center gap-1.5 ${enabled ? "text-slate-800" : "text-slate-400 line-through"}`}>
                           <Check className={`h-3.5 w-3.5 ${enabled ? "text-emerald-700" : "text-slate-300"}`} />
-                          {fk.replace(/_/g, " ")}
+                          {formatFeatureLabel(fk)}
                         </li>
                       ))}
                     </ul>
@@ -422,7 +537,7 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
                       onClick={() => void handlePlanChange(p.code)}
                       className={`mt-5 min-h-11 w-full rounded-lg px-4 py-2 text-sm font-semibold ${isCurrent ? "border border-emerald-700 bg-emerald-50 text-emerald-900" : "bg-emerald-700 text-white hover:bg-emerald-800"}`}
                     >
-                      {isCurrent ? "Renew / Re-select Plan" : `Switch to ${p.name}`}
+                      {isCurrent ? "Renew Current Plan" : `Switch to ${p.name}`}
                     </button>
                   )}
                 </div>
@@ -469,15 +584,23 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
             <input type="email" value={bEmail} onChange={(e) => setBEmail(e.target.value)} placeholder="Billing Email" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             <input value={bTax} onChange={(e) => setBTax(e.target.value)} placeholder="NTN / Tax Registration ID" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
             <input value={bAddr} onChange={(e) => setBAddr(e.target.value)} placeholder="Billing Address" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            {canManageBill && (
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+              <input type="checkbox" checked={bAutoRenew} onChange={(e) => setBAutoRenew(e.target.checked)} className="h-4 w-4 accent-emerald-700" />
+              Auto-renew subscription at end of billing cycle
+            </label>
+            {(canManageBill || canManageSub) && (
               <div className="flex flex-wrap gap-2 pt-2">
                 <button type="submit" className="min-h-11 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">Save Billing Profile</button>
-                <button type="button" onClick={() => void handleRenew()} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-800">
-                  <RefreshCw className="h-4 w-4" /> Generate Renewal Invoice
-                </button>
-                <button type="button" onClick={() => void handleCancel()} className="min-h-11 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700">
-                  Cancel Subscription
-                </button>
+                {canManageSub && (
+                  <>
+                    <button type="button" onClick={() => void handleRenew()} className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-emerald-700 px-4 py-2 text-sm font-semibold text-emerald-800">
+                      <RefreshCw className="h-4 w-4" /> Generate Renewal Invoice
+                    </button>
+                    <button type="button" onClick={() => void handleCancel()} className="min-h-11 rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700">
+                      Cancel Subscription
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </form>
@@ -534,11 +657,14 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
                           <div className="flex flex-wrap gap-2">
                             {canPay && mode !== "accountant" && inv.status !== "paid" && Number(inv.balance_due) > 0 && (
                               <button type="button" onClick={() => void startSandboxCheckoutAndVerify(inv)} className="text-xs font-semibold text-emerald-700 hover:underline">
-                                Pay (Sandbox Verify)
+                                Pay Invoice
                               </button>
                             )}
                             <button type="button" onClick={() => void downloadPdf(`/api/v1/saas/invoices/${inv.id}/pdf`, `${inv.invoice_number}.pdf`)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:underline">
                               <Download className="h-3.5 w-3.5" /> PDF
+                            </button>
+                            <button type="button" onClick={() => void downloadPdf(`/api/v1/saas/invoices/${inv.id}/pdf`, `${inv.invoice_number}.pdf`, true)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:underline">
+                              <Printer className="h-3.5 w-3.5" /> Print
                             </button>
                           </div>
                         </td>
@@ -568,13 +694,25 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
                     {payments.map((p) => (
                       <tr key={p.id}>
                         <td data-label="Receipt / Session" className="px-4 py-3 font-mono text-xs font-semibold">{p.receipt_number || p.checkout_session_id}</td>
-                        <td data-label="Provider" className="px-4 py-3 text-xs uppercase">{p.provider} ({p.provider_mode})</td>
+                        <td data-label="Provider" className="px-4 py-3 text-xs capitalize">
+                          {p.provider === "sandbox" ? "Online Billing" : p.provider}
+                        </td>
                         <td data-label="Amount" className="px-4 py-3 font-mono text-xs font-semibold">{p.currency} {Number(p.amount).toFixed(2)}</td>
                         <td data-label="Status" className="px-4 py-3 text-xs font-semibold uppercase">{p.status}</td>
                         <td data-label="Receipt" className="px-4 py-3">
-                          <button type="button" onClick={() => void downloadPdf(`/api/v1/saas/payments/${p.id}/receipt.pdf`, `receipt-${p.receipt_number || p.id}.pdf`)} className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline">
-                            <Download className="h-3.5 w-3.5" /> Receipt PDF
-                          </button>
+                          <div className="flex flex-wrap gap-2">
+                            <button type="button" onClick={() => void downloadPdf(`/api/v1/saas/payments/${p.id}/receipt.pdf`, `receipt-${p.receipt_number || p.id}.pdf`)} className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:underline">
+                              <Download className="h-3.5 w-3.5" /> Receipt PDF
+                            </button>
+                            <button type="button" onClick={() => void downloadPdf(`/api/v1/saas/payments/${p.id}/receipt.pdf`, `receipt-${p.receipt_number || p.id}.pdf`, true)} className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:underline">
+                              <Printer className="h-3.5 w-3.5" /> Print
+                            </button>
+                            {canManageBill && mode !== "accountant" && p.status === "succeeded" && (
+                              <button type="button" onClick={() => void handleRefund(p)} className="inline-flex items-center gap-1 text-xs font-semibold text-red-700 hover:underline">
+                                <RotateCcw className="h-3.5 w-3.5" /> Refund
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -598,14 +736,25 @@ export function BillingPortalView({ mode }: { mode: BillingMode }) {
                     <p className="text-sm font-semibold text-slate-900">{n.title}</p>
                     <p className="text-xs text-slate-600">{n.message}</p>
                     <p className="mt-1 text-[11px] text-slate-400">
-                      Channel: {n.channel.toUpperCase()} · Status: {n.delivery_status} {n.last_error ? `· ${n.last_error}` : ""}
+                      {n.channel === "in_app" ? "In-App" : n.channel === "email" ? "Email" : n.channel} ·{" "}
+                      {n.delivery_status === "skipped_unconfigured"
+                        ? "Email not configured"
+                        : n.delivery_status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
+                      {n.last_error ? ` · ${n.last_error}` : ""}
                     </p>
                   </div>
-                  {mode !== "accountant" && n.delivery_status !== "read" && n.channel === "in_app" && (
-                    <button type="button" onClick={() => void markRead(n.id)} className="text-xs font-semibold text-emerald-700 hover:underline">
-                      Mark Read
-                    </button>
-                  )}
+                  <div className="flex gap-2">
+                    {mode !== "accountant" && n.delivery_status !== "read" && n.channel === "in_app" && (
+                      <button type="button" onClick={() => void markRead(n.id)} className="text-xs font-semibold text-emerald-700 hover:underline">
+                        Mark Read
+                      </button>
+                    )}
+                    {mode !== "accountant" && (n.delivery_status === "failed" || n.delivery_status === "skipped_unconfigured") && (
+                      <button type="button" onClick={() => void retryNotification(n.id)} className="text-xs font-semibold text-amber-700 hover:underline">
+                        Retry
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>

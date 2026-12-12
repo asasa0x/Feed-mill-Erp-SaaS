@@ -67,6 +67,54 @@ def issue_local_access_token(
     return token, payload
 
 
+def issue_local_refresh_token(
+    auth_user_id: str,
+    email: str,
+    ttl_seconds: int | None = None,
+) -> tuple[str, dict]:
+    now = datetime.now(timezone.utc)
+    ttl = (
+        ttl_seconds
+        if ttl_seconds is not None
+        else int(current_app.config.get("JWT_REFRESH_TTL_SECONDS", 2592000))
+    )
+    jti = str(uuid.uuid4())
+    payload = {
+        "sub": str(auth_user_id),
+        "email": email,
+        "aud": "refresh",
+        "typ": "refresh",
+        "jti": jti,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(seconds=ttl)).timestamp()),
+    }
+    secret = current_app.config["JWT_SECRET_KEY"]
+    token = jwt.encode(payload, secret, algorithm="HS256")
+    return token, payload
+
+
+def decode_refresh_token(token: str) -> dict:
+    secret = current_app.config["JWT_SECRET_KEY"]
+    try:
+        payload = jwt.decode(
+            token,
+            secret,
+            algorithms=["HS256"],
+            audience="refresh",
+            options={"require": ["sub", "exp", "iat", "typ", "jti"]},
+        )
+    except jwt.ExpiredSignatureError as exc:
+        raise TokenError("REFRESH_TOKEN_EXPIRED", "Session refresh token has expired.") from exc
+    except jwt.InvalidTokenError as exc:
+        raise TokenError("REFRESH_TOKEN_INVALID", "Invalid session refresh token.") from exc
+
+    if payload.get("typ") != "refresh":
+        raise TokenError("REFRESH_TOKEN_INVALID", "Token is not a refresh token.")
+    if revoked_tokens.is_revoked(payload.get("jti")):
+        raise TokenError("TOKEN_REVOKED", "Session has been logged out.")
+    return payload
+
+
 def issue_password_reset_token(auth_user_id: str, email: str) -> str:
     now = datetime.now(timezone.utc)
     ttl = int(current_app.config.get("JWT_RESET_TTL_SECONDS", 900))
@@ -118,8 +166,8 @@ def decode_access_token(token: str) -> dict:
                 audience="authenticated",
                 options={"require": ["sub", "exp", "iat"]},
             )
-            if payload.get("typ") == "password_reset":
-                raise TokenError("INVALID_TOKEN", "Reset tokens cannot be used for API access.")
+            if payload.get("typ") in ("password_reset", "refresh"):
+                raise TokenError("INVALID_TOKEN", "Non-access tokens cannot be used for API access.")
             if revoked_tokens.is_revoked(payload.get("jti")):
                 raise TokenError("TOKEN_REVOKED", "Session has been logged out.")
             return payload

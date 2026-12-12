@@ -7,7 +7,7 @@ from uuid import UUID
 from flask import Blueprint, Response, g, jsonify, request
 from sqlalchemy import false, func, select
 
-from app.api.helpers import api_error, parse_json_payload
+from app.api.helpers import api_error, parse_json_payload, parse_uuid
 from app.extensions import db
 from app.models.accounting import (
     AccountingMapping,
@@ -52,6 +52,7 @@ from app.services.accounting_service import (
     validate_and_prepare_journal_lines,
 )
 from app.services.audit_service import record_audit_event
+from app.services.inventory_service import InventoryError, ensure_branch_authorized
 from app.services.pdf_service import generate_order_pdf
 
 accounting_bp = Blueprint("accounting", __name__, url_prefix="/api/v1/accounting")
@@ -872,7 +873,15 @@ def general_ledger_view():
     date_from = _parse_date(request.args.get("date_from"))
     date_to = _parse_date(request.args.get("date_to"))
     branch_id_str = request.args.get("branch_id")
-    branch_id = UUID(branch_id_str) if branch_id_str else None
+    branch_id = None
+    if branch_id_str:
+        branch_id = parse_uuid(branch_id_str)
+        if branch_id is None:
+            return api_error("INVALID_UUID", "Invalid branch_id.", 400)
+        try:
+            ensure_branch_authorized(ctx, branch_id)
+        except InventoryError as exc:
+            return api_error(exc.code, exc.message, exc.status_code)
 
     if not account_id_str:
         return api_error("ACCOUNT_ID_REQUIRED", "Query parameter 'account_id' is required for General Ledger.", 400)

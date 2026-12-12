@@ -94,6 +94,16 @@ export default function AdminDashboardPage() {
     );
   }
 
+  const formatScopeLabel = (scope?: string | null) => {
+    if (!scope) return "Organization";
+    return scope.charAt(0).toUpperCase() + scope.slice(1).toLowerCase();
+  };
+
+  const formatAuditAction = (action: string) =>
+    action
+      .replace(/[._]/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+
   const kpis = [
     {
       label: "Active Districts",
@@ -114,8 +124,8 @@ export default function AdminDashboardPage() {
       href: hasPermission("user.read") ? "/admin/users" : null,
     },
     {
-      label: "Subscription Plan",
-      value: (data.subscription?.plan_code || "starter_trial").replace("_", " "),
+      label: "Access Scope",
+      value: formatScopeLabel(data.scope_level),
       icon: ShieldCheck,
       href: hasPermission("org.read") ? "/admin/organization" : null,
     },
@@ -129,8 +139,8 @@ export default function AdminDashboardPage() {
             Admin Dashboard
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            {data.organization.name} · Role: <strong>{data.role.name}</strong> ·
-            Authorized scope: <strong className="capitalize">{data.scope_level}</strong>
+            Overview of branches, team activity, and account status for{" "}
+            <strong>{data.organization.name}</strong>.
           </p>
         </div>
         <StatusBadge
@@ -189,9 +199,17 @@ export default function AdminDashboardPage() {
             )}
           </div>
           {data.recent_branches.length === 0 ? (
-            <p className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
-              No branches configured in your authorized scope yet.
-            </p>
+            <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+              <p>No branches added yet.</p>
+              {hasPermission("branch.create") && (
+                <Link
+                  href="/admin/branches"
+                  className="mt-2 inline-block font-semibold text-emerald-800 hover:underline"
+                >
+                  Create your first branch →
+                </Link>
+              )}
+            </div>
           ) : (
             <div className="erp-table-wrapper" tabIndex={0} role="region" aria-label="Authorized branches list">
               <table className="erp-table text-left text-sm">
@@ -250,11 +268,12 @@ export default function AdminDashboardPage() {
                   className="flex items-center justify-between gap-3 py-2.5 text-sm"
                 >
                   <div className="min-w-0">
-                    <p className="truncate font-mono text-xs font-semibold text-slate-800">
-                      {log.action}
+                    <p className="truncate text-xs font-semibold text-slate-800">
+                      {formatAuditAction(log.action)}
                     </p>
                     <p className="truncate text-xs text-slate-500">
-                      Resource: {log.resource_type} · IP: {log.ip_address || "—"}
+                      {log.resource_type.replace(/_/g, " ")}
+                      {log.ip_address ? ` · ${log.ip_address}` : ""}
                     </p>
                   </div>
                   <time className="shrink-0 text-xs text-slate-400">

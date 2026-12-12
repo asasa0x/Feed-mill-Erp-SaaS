@@ -658,6 +658,8 @@ class SupplierPayment(TimestampMixin, db.Model):
     payment_number = Column(String(80), nullable=False)
     payment_date = Column(Date, nullable=False)
     amount = Column(Numeric(18, 4), nullable=False)
+    is_advance = Column(Boolean, nullable=False, default=False)
+    unallocated_amount = Column(Numeric(18, 4), nullable=False, default=0)
     payment_method = Column(String(24), nullable=False, default="bank_transfer")
     reference_number = Column(String(120), nullable=True)
     cheque_number = Column(String(80), nullable=True)
@@ -680,6 +682,8 @@ class SupplierPayment(TimestampMixin, db.Model):
             "payment_number": self.payment_number,
             "payment_date": _dt(self.payment_date),
             "amount": dec_str(self.amount),
+            "is_advance": bool(self.is_advance),
+            "unallocated_amount": dec_str(self.unallocated_amount),
             "payment_method": self.payment_method,
             "reference_number": self.reference_number,
             "cheque_number": self.cheque_number,
@@ -855,6 +859,8 @@ class CustomerPayment(TimestampMixin, db.Model):
     receipt_number = Column(String(80), nullable=False)
     payment_date = Column(Date, nullable=False)
     amount = Column(Numeric(18, 4), nullable=False)
+    is_advance = Column(Boolean, nullable=False, default=False)
+    unallocated_amount = Column(Numeric(18, 4), nullable=False, default=0)
     payment_method = Column(String(24), nullable=False, default="bank_transfer")
     reference_number = Column(String(120), nullable=True)
     cheque_number = Column(String(80), nullable=True)
@@ -877,6 +883,8 @@ class CustomerPayment(TimestampMixin, db.Model):
             "receipt_number": self.receipt_number,
             "payment_date": _dt(self.payment_date),
             "amount": dec_str(self.amount),
+            "is_advance": bool(self.is_advance),
+            "unallocated_amount": dec_str(self.unallocated_amount),
             "payment_method": self.payment_method,
             "reference_number": self.reference_number,
             "cheque_number": self.cheque_number,
@@ -893,6 +901,43 @@ class CustomerPayment(TimestampMixin, db.Model):
         if invoice_number is not None:
             data["invoice_number"] = invoice_number
         return data
+
+
+class PartyAdvanceAllocation(TimestampMixin, db.Model):
+    __tablename__ = "party_advance_allocations"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id = Column(UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False)
+    branch_id = Column(UUID(as_uuid=True), nullable=False)
+    party_type = Column(String(16), nullable=False)
+    supplier_id = Column(UUID(as_uuid=True), nullable=True)
+    customer_id = Column(UUID(as_uuid=True), nullable=True)
+    supplier_payment_id = Column(UUID(as_uuid=True), nullable=True)
+    supplier_invoice_id = Column(UUID(as_uuid=True), nullable=True)
+    customer_payment_id = Column(UUID(as_uuid=True), nullable=True)
+    customer_invoice_id = Column(UUID(as_uuid=True), nullable=True)
+    allocated_amount = Column(Numeric(18, 4), nullable=False)
+    allocation_date = Column(Date, nullable=False)
+    notes = Column(Text, nullable=True)
+    created_by = Column(UUID(as_uuid=True), nullable=True)
+
+    def to_dict(self) -> dict:
+        return {
+            "id": str(self.id),
+            "branch_id": str(self.branch_id),
+            "party_type": self.party_type,
+            "supplier_id": _uuid(self.supplier_id),
+            "customer_id": _uuid(self.customer_id),
+            "supplier_payment_id": _uuid(self.supplier_payment_id),
+            "supplier_invoice_id": _uuid(self.supplier_invoice_id),
+            "customer_payment_id": _uuid(self.customer_payment_id),
+            "customer_invoice_id": _uuid(self.customer_invoice_id),
+            "allocated_amount": dec_str(self.allocated_amount),
+            "allocation_date": _dt(self.allocation_date),
+            "notes": self.notes,
+            "created_by": _uuid(self.created_by),
+            "created_at": _dt(self.created_at),
+        }
 
 
 # ============================================================================

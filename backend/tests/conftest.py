@@ -137,6 +137,7 @@ def register_org(
             "organization_name": org_name,
             "owner_full_name": owner_name,
             "owner_email": owner_email,
+            "owner_phone": "0300-1234567",
             "password": password,
             "country": "Pakistan",
             "currency": "PKR",

@@ -26,19 +26,23 @@ def parse_json_payload(schema_cls: Type[T]) -> tuple[T | None, tuple | None]:
     try:
         return schema_cls.model_validate(raw), None
     except ValidationError as exc:
-        errors = [
-            {
-                "field": ".".join(str(p) for p in err.get("loc", [])),
-                "message": err.get("msg", "Invalid value"),
-            }
-            for err in exc.errors()
-        ]
+        errors = []
+        for err in exc.errors():
+            field = ".".join(str(p) for p in err.get("loc", []))
+            raw_msg = str(err.get("msg", "Invalid value"))
+            if raw_msg.startswith("Value error, "):
+                raw_msg = raw_msg[len("Value error, "):]
+            errors.append({"field": field, "message": raw_msg})
+        summary = "; ".join(
+            f"{e['field']}: {e['message']}" if e["field"] else e["message"]
+            for e in errors
+        )
         return None, (
             jsonify(
                 {
                     "error": {
                         "code": "VALIDATION_ERROR",
-                        "message": "Request payload validation failed.",
+                        "message": summary or "Request payload validation failed.",
                         "details": errors,
                     }
                 }

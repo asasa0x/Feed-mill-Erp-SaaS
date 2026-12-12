@@ -31,10 +31,11 @@ export default function PermissionsPage() {
       setRoles(rRes.roles);
       setCatalog(pRes.permissions);
       if (rRes.roles.length > 0) {
-        const current =
-          rRes.roles.find((r) => r.id === selectedRoleId) || rRes.roles[0];
-        setSelectedRoleId(current.id);
-        setCheckedCodes(new Set(current.permissions || []));
+        setSelectedRoleId((prevId) => {
+          const current = rRes.roles.find((r) => r.id === prevId) || rRes.roles[0];
+          setCheckedCodes(new Set(current.permissions || []));
+          return current.id;
+        });
       }
     } catch (err) {
       setError(
@@ -45,7 +46,7 @@ export default function PermissionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [selectedRoleId]);
+  }, []);
 
   useEffect(() => {
     void loadData();
@@ -118,9 +119,7 @@ export default function PermissionsPage() {
           Permission Management
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Configure organization-scoped RBAC permissions across Admin and
-          Accountant module roles. Module boundaries are strictly enforced by
-          the backend.
+          Manage role permissions across operational and accounting teams.
         </p>
       </div>
 

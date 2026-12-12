@@ -7,6 +7,7 @@ interface ModalDialogProps {
   open: boolean;
   title: string;
   onClose: () => void;
+  size?: "default" | "wide";
   children: React.ReactNode;
 }
 
@@ -14,6 +15,7 @@ export function ModalDialog({
   open,
   title,
   onClose,
+  size = "default",
   children,
 }: ModalDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -37,7 +39,7 @@ export function ModalDialog({
         e.preventDefault();
         onClose();
       }}
-      className="w-full"
+      className={`w-full ${size === "wide" ? "erp-dialog-wide" : ""}`}
     >
       <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
         <h1 id={titleId} className="text-lg font-semibold text-slate-900">

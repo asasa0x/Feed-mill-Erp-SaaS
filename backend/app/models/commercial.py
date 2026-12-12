@@ -40,6 +40,10 @@ class Supplier(TimestampMixin, db.Model):
     registration_number = Column(String(80), nullable=True)
     category = Column(String(40), nullable=False, default="raw_materials")
     payment_terms_days = Column(Integer, nullable=False, default=0)
+    opening_balance = Column(Numeric(18, 4), nullable=False, default=Decimal("0"))
+    opening_balance_type = Column(String(16), nullable=False, default="payable")
+    opening_balance_date = Column(Date, nullable=True)
+    opening_balance_journal_id = Column(UUID(as_uuid=True), nullable=True)
     notes = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     created_by = Column(UUID(as_uuid=True), nullable=False)
@@ -60,6 +64,10 @@ class Supplier(TimestampMixin, db.Model):
             "registration_number": self.registration_number,
             "category": self.category,
             "payment_terms_days": self.payment_terms_days,
+            "opening_balance": dec_str(self.opening_balance),
+            "opening_balance_type": self.opening_balance_type,
+            "opening_balance_date": self.opening_balance_date.isoformat() if self.opening_balance_date else None,
+            "opening_balance_journal_id": str(self.opening_balance_journal_id) if self.opening_balance_journal_id else None,
             "notes": self.notes,
             "is_active": self.is_active,
             "created_by": str(self.created_by),
@@ -422,6 +430,10 @@ class Customer(TimestampMixin, db.Model):
     city = Column(String(100), nullable=True)
     ntn_number = Column(String(60), nullable=True)
     category = Column(String(40), nullable=False, default="poultry_farm")
+    opening_balance = Column(Numeric(18, 4), nullable=False, default=Decimal("0"))
+    opening_balance_type = Column(String(16), nullable=False, default="receivable")
+    opening_balance_date = Column(Date, nullable=True)
+    opening_balance_journal_id = Column(UUID(as_uuid=True), nullable=True)
     notes = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, default=True)
     created_by = Column(UUID(as_uuid=True), nullable=False)
@@ -441,6 +453,10 @@ class Customer(TimestampMixin, db.Model):
             "city": self.city,
             "ntn_number": self.ntn_number,
             "category": self.category,
+            "opening_balance": dec_str(self.opening_balance),
+            "opening_balance_type": self.opening_balance_type,
+            "opening_balance_date": self.opening_balance_date.isoformat() if self.opening_balance_date else None,
+            "opening_balance_journal_id": str(self.opening_balance_journal_id) if self.opening_balance_journal_id else None,
             "notes": self.notes,
             "is_active": self.is_active,
             "created_by": str(self.created_by),

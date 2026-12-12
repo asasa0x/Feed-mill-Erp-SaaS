@@ -61,17 +61,19 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
   const [subs, setSubs] = useState<Array<{ id: string; organization_name: string; plan_code: string; status: string; billing_cycle: string; max_users: number; max_branches: number }>>([]);
   const [logs, setLogs] = useState<AuditRow[]>([]);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Create plan form
+  // Create/Edit plan form
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [pCode, setPCode] = useState("");
   const [pName, setPName] = useState("");
-  const [pMo, setPMo] = useState("25000");
-  const [pYr, setPYr] = useState("250000");
-  const [pUsers, setPUsers] = useState("50");
-  const [pBranches, setPBranches] = useState("15");
+  const [pMo, setPMo] = useState("");
+  const [pYr, setPYr] = useState("");
+  const [pUsers, setPUsers] = useState("");
+  const [pBranches, setPBranches] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,9 +82,16 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
       if (mode === "dashboard") {
         setDash(await apiRequest<SuperAdminDashboard>("/api/v1/super-admin/dashboard"));
       } else if (mode === "organizations") {
-        const qs = search.trim() ? `?q=${encodeURIComponent(search.trim())}` : "";
-        const res = await apiRequest<{ organizations: OrgRow[] }>(`/api/v1/super-admin/organizations${qs}`);
+        const params = new URLSearchParams();
+        if (search.trim()) params.set("q", search.trim());
+        if (statusFilter) params.set("status", statusFilter);
+        const qs = params.toString() ? `?${params.toString()}` : "";
+        const [res, pRes] = await Promise.all([
+          apiRequest<{ organizations: OrgRow[] }>(`/api/v1/super-admin/organizations${qs}`),
+          apiRequest<{ plans: PlanRow[] }>("/api/v1/super-admin/plans"),
+        ]);
         setOrgs(res.organizations);
+        setPlans(pRes.plans);
       } else if (mode === "subscriptions") {
         const [pRes, sRes] = await Promise.all([
           apiRequest<{ plans: PlanRow[] }>("/api/v1/super-admin/plans"),
@@ -99,19 +108,25 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
     } finally {
       setLoading(false);
     }
-  }, [mode, search]);
+  }, [mode, search, statusFilter]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const toggleOrgStatus = async (org: OrgRow, nextStatus: "active" | "suspended") => {
-    const reason = window.prompt(`Enter audited reason to mark '${org.name}' as ${nextStatus}:`);
-    if (!reason) return;
+    const reason = window.prompt(`Enter audited reason to mark '${org.name}' as ${nextStatus} (min 3 characters):`);
+    if (reason === null) return;
+    if (reason.trim().length < 3) {
+      setError("Audit reason must be at least 3 characters.");
+      return;
+    }
+    setError(null);
+    setNotice(null);
     try {
       await apiRequest(`/api/v1/super-admin/organizations/${org.id}/status`, {
         method: "POST",
-        body: { status: nextStatus, reason },
+        body: { status: nextStatus, reason: reason.trim() },
       });
       setNotice(`Organization '${org.name}' status updated to ${nextStatus}.`);
       await load();
@@ -120,28 +135,82 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
     }
   };
 
+  const assignOrgPlan = async (org: OrgRow) => {
+    const planCode = window.prompt(`Plan code to assign to '${org.name}' (${plans.map((p) => p.code).join(", ")}):`, org.subscription?.plan_code || "professional");
+    if (!planCode) return;
+    const reason = window.prompt("Audit reason for manual plan assignment (min 3 chars):", "Platform Super Admin plan assignment");
+    if (!reason || reason.trim().length < 3) return;
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/v1/super-admin/organizations/${org.id}/assign-plan`, {
+        method: "POST",
+        body: { plan_code: planCode.trim(), status: "active", reason: reason.trim() },
+      });
+      setNotice(`Assigned plan '${planCode.trim()}' to '${org.name}'.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Plan assignment failed.");
+    }
+  };
+
+  const togglePlanActive = async (plan: PlanRow) => {
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest(`/api/v1/super-admin/plans/${plan.id}`, {
+        method: "PATCH",
+        body: { is_active: !plan.is_active },
+      });
+      setNotice(`Plan '${plan.name}' ${plan.is_active ? "deactivated" : "activated"}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to update plan status.");
+    }
+  };
+
   const createPlan = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setNotice(null);
     try {
-      await apiRequest("/api/v1/super-admin/plans", {
-        method: "POST",
-        body: {
-          code: pCode,
-          name: pName,
-          monthly_price: pMo,
-          yearly_price: pYr,
-          max_users: Number(pUsers),
-          max_branches: Number(pBranches),
-          features: { inventory: true, production: true, purchases: true, sales: true, accounting: true, payroll: true },
-        },
-      });
+      if (editingPlanId) {
+        await apiRequest(`/api/v1/super-admin/plans/${editingPlanId}`, {
+          method: "PATCH",
+          body: {
+            name: pName.trim(),
+            monthly_price: pMo,
+            yearly_price: pYr,
+            max_users: Number(pUsers),
+            max_branches: Number(pBranches),
+          },
+        });
+        setEditingPlanId(null);
+        setNotice("SaaS plan updated.");
+      } else {
+        await apiRequest("/api/v1/super-admin/plans", {
+          method: "POST",
+          body: {
+            code: pCode.trim(),
+            name: pName.trim(),
+            monthly_price: pMo,
+            yearly_price: pYr,
+            max_users: Number(pUsers),
+            max_branches: Number(pBranches),
+            features: { inventory: true, production: true, purchases: true, sales: true, accounting: true, payroll: true },
+          },
+        });
+        setNotice("New SaaS plan created.");
+      }
       setPCode("");
       setPName("");
-      setNotice("New SaaS plan created.");
+      setPMo("");
+      setPYr("");
+      setPUsers("");
+      setPBranches("");
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Unable to create plan.");
+      setError(err instanceof ApiError ? err.message : "Unable to save plan.");
     }
   };
 
@@ -160,7 +229,7 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
           {titles[mode]}
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Backend-verified platform governance across all multi-tenant feed mill organizations.
+          Manage organizations, subscription plans, billing activity, and platform audit logs.
         </p>
       </div>
 
@@ -168,19 +237,19 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
       {notice && <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{notice}</div>}
 
       {loading ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading platform governance view...</div>
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">Loading platform dashboard...</div>
       ) : mode === "dashboard" && dash ? (
         <>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { label: "Total Organizations", val: dash.metrics.total_organizations },
-              { label: "Active / Trial Subs", val: `${dash.metrics.active_subscriptions} / ${dash.metrics.trial_subscriptions}` },
-              { label: "Monthly Recurring Rev (MRR)", val: `PKR ${Number(dash.metrics.mrr).toLocaleString()}` },
-              { label: "Annual Recurring Rev (ARR)", val: `PKR ${Number(dash.metrics.arr).toLocaleString()}` },
+              { label: "Active / Trial Subscriptions", val: `${dash.metrics.active_subscriptions} / ${dash.metrics.trial_subscriptions}` },
+              { label: "Monthly Recurring Revenue", val: `PKR ${Number(dash.metrics.mrr).toLocaleString()}` },
+              { label: "Annual Recurring Revenue", val: `PKR ${Number(dash.metrics.arr).toLocaleString()}` },
               { label: "Suspended / Expired", val: `${dash.metrics.suspended_subscriptions} / ${dash.metrics.expired_subscriptions}` },
               { label: "Payments Succeeded / Failed", val: `${dash.metrics.payment_succeeded_count} / ${dash.metrics.payment_failed_count}` },
               { label: "Total Collected", val: `PKR ${Number(dash.metrics.payment_total_collected).toLocaleString()}` },
-              { label: "Rate Limiter Backend", val: dash.metrics.rate_limiter_backend.toUpperCase() },
+              { label: "Active Rate Protection", val: dash.metrics.rate_limiter_backend === "redis" ? "Distributed" : "Standard" },
             ].map((k) => (
               <div key={k.label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
                 <p className="text-xs font-semibold uppercase text-slate-500">{k.label}</p>
@@ -219,8 +288,14 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
         </>
       ) : mode === "organizations" ? (
         <div className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search organizations by name, slug, or email..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          <div className="flex flex-wrap gap-3 rounded-xl border border-slate-200 bg-white p-4">
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search organizations by name, slug, or email..." className="min-w-60 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter organization status" className="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+              <option value="">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+              <option value="inactive">Inactive</option>
+            </select>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
             <div className="erp-table-wrapper">
@@ -242,11 +317,14 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
                       <td data-label="Plan" className="px-4 py-3 font-mono text-xs">{o.subscription?.plan_code || "—"} ({o.subscription?.status || "—"})</td>
                       <td data-label="Status" className="px-4 py-3 text-xs font-semibold uppercase">{o.status}</td>
                       <td data-label="Governance Action" className="px-4 py-3">
-                        {o.status === "active" ? (
-                          <button type="button" onClick={() => void toggleOrgStatus(o, "suspended")} className="text-xs font-semibold text-red-700 hover:underline">Suspend</button>
-                        ) : (
-                          <button type="button" onClick={() => void toggleOrgStatus(o, "active")} className="text-xs font-semibold text-emerald-700 hover:underline">Activate</button>
-                        )}
+                        <div className="flex flex-wrap gap-3">
+                          {o.status === "active" ? (
+                            <button type="button" onClick={() => void toggleOrgStatus(o, "suspended")} className="text-xs font-semibold text-red-700 hover:underline">Suspend</button>
+                          ) : (
+                            <button type="button" onClick={() => void toggleOrgStatus(o, "active")} className="text-xs font-semibold text-emerald-700 hover:underline">Activate</button>
+                          )}
+                          <button type="button" onClick={() => void assignOrgPlan(o)} className="text-xs font-semibold text-blue-700 hover:underline">Assign Plan</button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -258,15 +336,20 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
       ) : mode === "subscriptions" ? (
         <div className="space-y-6">
           <form onSubmit={createPlan} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-5 sm:grid-cols-2 lg:grid-cols-6">
-            <input required value={pCode} onChange={(e) => setPCode(e.target.value)} placeholder="Plan Code *" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input required disabled={Boolean(editingPlanId)} value={pCode} onChange={(e) => setPCode(e.target.value)} placeholder="Plan Code *" className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-100" />
             <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Plan Name *" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="number" required value={pMo} onChange={(e) => setPMo(e.target.value)} placeholder="Monthly Price" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="number" required value={pYr} onChange={(e) => setPYr(e.target.value)} placeholder="Yearly Price" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="number" required value={pUsers} onChange={(e) => setPUsers(e.target.value)} placeholder="Max Users" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <input type="number" required value={pBranches} onChange={(e) => setPBranches(e.target.value)} placeholder="Max Branches" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-            <button type="submit" className="inline-flex min-h-11 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white sm:col-span-2 lg:col-span-6">
-              <Plus className="h-4 w-4" /> Create Configurable Plan
-            </button>
+            <input type="number" min="0" required value={pMo} onChange={(e) => setPMo(e.target.value)} placeholder="Monthly Price" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input type="number" min="0" required value={pYr} onChange={(e) => setPYr(e.target.value)} placeholder="Yearly Price" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input type="number" min="1" required value={pUsers} onChange={(e) => setPUsers(e.target.value)} placeholder="Max Users" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <input type="number" min="1" required value={pBranches} onChange={(e) => setPBranches(e.target.value)} placeholder="Max Branches" className="rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            <div className="flex gap-2 sm:col-span-2 lg:col-span-6">
+              <button type="submit" className="inline-flex min-h-11 flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white">
+                <Plus className="h-4 w-4" /> {editingPlanId ? "Save Plan Updates" : "Create Configurable Plan"}
+              </button>
+              {editingPlanId && (
+                <button type="button" onClick={() => { setEditingPlanId(null); setPCode(""); setPName(""); setPMo(""); setPYr(""); setPUsers(""); setPBranches(""); }} className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 text-sm">Cancel</button>
+              )}
+            </div>
           </form>
 
           <div className="rounded-xl border border-slate-200 bg-white shadow-xs">
@@ -280,6 +363,8 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
                     <th className="px-4 py-3">Monthly</th>
                     <th className="px-4 py-3">Yearly</th>
                     <th className="px-4 py-3">Limits</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -290,6 +375,13 @@ export function SuperAdminView({ mode }: { mode: "dashboard" | "organizations" |
                       <td data-label="Monthly" className="px-4 py-3 font-mono text-xs">{p.currency} {Number(p.monthly_price).toLocaleString()}</td>
                       <td data-label="Yearly" className="px-4 py-3 font-mono text-xs">{p.currency} {Number(p.yearly_price).toLocaleString()}</td>
                       <td data-label="Limits" className="px-4 py-3 text-xs">{p.max_users} users / {p.max_branches} branches</td>
+                      <td data-label="Status" className="px-4 py-3 text-xs font-semibold uppercase">{p.is_active ? "ACTIVE" : "INACTIVE"}</td>
+                      <td data-label="Actions" className="px-4 py-3">
+                        <div className="flex gap-3 text-xs">
+                          <button type="button" onClick={() => { setEditingPlanId(p.id); setPCode(p.code); setPName(p.name); setPMo(String(Number(p.monthly_price))); setPYr(String(Number(p.yearly_price))); setPUsers(String(p.max_users)); setPBranches(String(p.max_branches)); }} className="font-semibold text-blue-700 hover:underline">Edit</button>
+                          <button type="button" onClick={() => void togglePlanActive(p)} className={`font-semibold hover:underline ${p.is_active ? "text-red-700" : "text-emerald-700"}`}>{p.is_active ? "Deactivate" : "Activate"}</button>
+                        </div>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

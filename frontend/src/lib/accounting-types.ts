@@ -125,6 +125,17 @@ export interface CashBankTransaction {
   statement_reference: string | null;
 }
 
+export interface InvoiceLineItem {
+  id: string;
+  description: string;
+  quantity: string;
+  unit?: string | null;
+  unit_price: string;
+  tax_rate_id?: string | null;
+  tax_amount: string;
+  line_total: string;
+}
+
 export interface SupplierInvoice {
   id: string;
   branch_id: string;
@@ -143,6 +154,8 @@ export interface SupplierInvoice {
   credit_note_amount: string;
   balance_due: string;
   status: string;
+  notes?: string | null;
+  items?: InvoiceLineItem[];
 }
 
 export interface CustomerInvoice {
@@ -162,6 +175,8 @@ export interface CustomerInvoice {
   credit_note_amount: string;
   balance_due: string;
   status: string;
+  notes?: string | null;
+  items?: InvoiceLineItem[];
 }
 
 export interface PaymentRecord {
@@ -195,6 +210,7 @@ export interface ExpenseRecord {
   id: string;
   branch_id: string;
   branch_name?: string | null;
+  cash_bank_account_id?: string | null;
   expense_number: string;
   expense_date: string;
   category_name?: string | null;
@@ -292,4 +308,170 @@ export interface PayrollRunRecord {
   total_net: string;
   paid_amount: string;
   items?: PayrollRunItemRecord[];
+}
+
+export interface KhataPagination {
+  page: number;
+  per_page: number;
+  total: number;
+  total_pages: number;
+}
+
+export interface SupplierKhataDirectorySummary {
+  supplier_count: number;
+  total_payable: string;
+  total_unallocated_advance: string;
+  total_invoiced: string;
+  total_paid: string;
+}
+
+export interface CustomerKhataDirectorySummary {
+  customer_count: number;
+  total_receivable: string;
+  total_unallocated_advance: string;
+  total_invoiced: string;
+  total_received: string;
+}
+
+export interface SupplierKhataRow {
+  id: string;
+  supplier_code: string;
+  company_name: string;
+  phone: string | null;
+  city: string | null;
+  is_active: boolean;
+  opening_balance: string;
+  total_invoiced: string;
+  total_paid: string;
+  total_credit_notes: string;
+  advance_balance: string;
+  outstanding_balance: string;
+  balance_side: "payable" | "advance" | "settled";
+  last_transaction_date: string | null;
+}
+
+export interface CustomerKhataRow {
+  id: string;
+  customer_code: string;
+  business_name: string;
+  phone: string | null;
+  city: string | null;
+  is_active: boolean;
+  opening_balance: string;
+  total_invoiced: string;
+  total_received: string;
+  total_credit_notes: string;
+  advance_balance: string;
+  outstanding_balance: string;
+  balance_side: "receivable" | "advance" | "settled";
+  last_transaction_date: string | null;
+}
+
+export interface KhataStatementLine {
+  date: string;
+  type:
+    | "opening_balance"
+    | "brought_forward"
+    | "purchase_invoice"
+    | "sales_invoice"
+    | "payment"
+    | "advance_payment"
+    | "receipt"
+    | "advance_receipt"
+    | "credit_note";
+  number: string;
+  reference: string | null;
+  particulars: string;
+  payment_method: string | null;
+  invoice_id: string | null;
+  payment_id: string | null;
+  debit: string;
+  credit: string;
+  balance: string;
+  status: string;
+}
+
+export interface PartyAdvanceAllocationRecord {
+  id: string;
+  party_type: "supplier" | "customer";
+  branch_id: string;
+  supplier_id: string | null;
+  customer_id: string | null;
+  supplier_payment_id: string | null;
+  customer_payment_id: string | null;
+  supplier_invoice_id: string | null;
+  customer_invoice_id: string | null;
+  allocation_date: string;
+  amount: string;
+  notes: string | null;
+  created_at?: string | null;
+}
+
+export interface KhataGlReconciliation {
+  party_type: "supplier" | "customer";
+  party_id: string;
+  control_account: string;
+  khata_balance: string;
+  gl_balance: string;
+  difference: string;
+  is_reconciled: boolean;
+}
+
+export interface KhataPartyProfile {
+  id: string;
+  branch_id?: string | null;
+  supplier_code?: string;
+  company_name?: string;
+  customer_code?: string;
+  business_name?: string;
+  contact_person?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  city?: string | null;
+  address?: string | null;
+  ntn_number?: string | null;
+  is_active?: boolean;
+  opening_balance?: string;
+  opening_balance_type?: string;
+  opening_balance_date?: string | null;
+  opening_balance_journal_id?: string | null;
+}
+
+export interface KhataPaymentOption {
+  id: string;
+  branch_id: string;
+  payment_number?: string;
+  receipt_number?: string;
+  payment_date: string;
+  amount: string;
+  unallocated_amount?: string;
+  is_advance?: boolean;
+  payment_method: string;
+  reference_number?: string | null;
+  status: string;
+}
+
+export interface KhataStatementResponse {
+  party_type: "supplier" | "customer";
+  supplier?: KhataPartyProfile;
+  customer?: KhataPartyProfile;
+  date_from: string | null;
+  date_to: string | null;
+  opening_balance: string;
+  brought_forward: string;
+  period_debits: string;
+  period_credits: string;
+  closing_balance: string;
+  total_invoiced: string;
+  total_paid?: string;
+  total_received?: string;
+  total_credit_notes: string;
+  advance_balance: string;
+  outstanding_balance: string;
+  balance_side: "payable" | "receivable" | "advance" | "settled";
+  statement_lines: KhataStatementLine[];
+  advance_allocations: PartyAdvanceAllocationRecord[];
+  open_invoices: Array<SupplierInvoice | CustomerInvoice>;
+  unallocated_advances: KhataPaymentOption[];
+  gl_reconciliation?: KhataGlReconciliation | null;
 }

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Eye, Plus, Power, Search, UserCheck } from "lucide-react";
+import { Eye, Pencil, Plus, Power, Search, UserCheck } from "lucide-react";
 import { ApiError, apiRequest } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import type { Customer, PaginationMeta } from "@/lib/commercial-types";
@@ -22,6 +22,7 @@ export default function CustomersPage() {
   const [category, setCategory] = useState("");
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [form, setForm] = useState({
@@ -56,23 +57,41 @@ export default function CustomersPage() {
     void loadData();
   }, [loadData]);
 
+  function openEdit(c: Customer) {
+    setEditingId(c.id);
+    setForm({
+      business_name: c.business_name || "",
+      contact_person: c.contact_person || "",
+      phone: c.phone || "",
+      email: c.email || "",
+      city: c.city || "",
+      delivery_address: c.delivery_address || "",
+      category: c.category || "poultry_farm",
+    });
+    setModalOpen(true);
+  }
+
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     try {
-      await apiRequest("/api/v1/customers", {
-        method: "POST",
-        body: {
-          business_name: form.business_name.trim(),
-          contact_person: form.contact_person.trim() || undefined,
-          phone: form.phone.trim() || undefined,
-          email: form.email.trim() || undefined,
-          city: form.city.trim() || undefined,
-          delivery_address: form.delivery_address.trim() || undefined,
-          category: form.category,
-        },
-      });
-      notify("success", `Customer "${form.business_name}" registered.`);
+      const payload = {
+        business_name: form.business_name.trim(),
+        contact_person: form.contact_person.trim() || undefined,
+        phone: form.phone.trim() || undefined,
+        email: form.email.trim() || undefined,
+        city: form.city.trim() || undefined,
+        delivery_address: form.delivery_address.trim() || undefined,
+        category: form.category,
+      };
+      if (editingId) {
+        await apiRequest(`/api/v1/customers/${editingId}`, { method: "PATCH", body: payload });
+        notify("success", `Customer "${form.business_name}" updated.`);
+      } else {
+        await apiRequest("/api/v1/customers", { method: "POST", body: payload });
+        notify("success", `Customer "${form.business_name}" registered.`);
+      }
+      setEditingId(null);
       setModalOpen(false);
       await loadData();
     } catch (err) {
@@ -111,6 +130,7 @@ export default function CustomersPage() {
           <button
             type="button"
             onClick={() => {
+              setEditingId(null);
               setForm({ business_name: "", contact_person: "", phone: "", email: "", city: "", delivery_address: "", category: "poultry_farm" });
               setModalOpen(true);
             }}
@@ -174,9 +194,14 @@ export default function CustomersPage() {
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" /> Details
                         </Link>
                         {canManage && (
-                          <button type="button" onClick={() => void toggleStatus(c)} className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
-                            <Power className="h-3.5 w-3.5" aria-hidden="true" /> {c.is_active ? "Deactivate" : "Activate"}
-                          </button>
+                          <>
+                            <button type="button" onClick={() => openEdit(c)} className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
+                              <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit
+                            </button>
+                            <button type="button" onClick={() => void toggleStatus(c)} className="inline-flex min-h-9 items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700">
+                              <Power className="h-3.5 w-3.5" aria-hidden="true" /> {c.is_active ? "Deactivate" : "Activate"}
+                            </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -190,14 +215,14 @@ export default function CustomersPage() {
           <div className="flex items-center justify-between border-t border-slate-200 px-4 py-3 text-xs">
             <span>Page {pagination.page} of {pagination.total_pages}</span>
             <div className="flex gap-2">
-              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-40">Prev</button>
+              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="rounded border px-3 py-1 disabled:opacity-40">Previous</button>
               <button type="button" disabled={page >= pagination.total_pages} onClick={() => setPage(page + 1)} className="rounded border px-3 py-1 disabled:opacity-40">Next</button>
             </div>
           </div>
         )}
       </div>
 
-      <ModalDialog open={modalOpen} title="Register Customer" onClose={() => setModalOpen(false)}>
+      <ModalDialog open={modalOpen} title={editingId ? "Edit Customer" : "Register Customer"} onClose={() => { setEditingId(null); setModalOpen(false); }}>
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
@@ -224,7 +249,13 @@ export default function CustomersPage() {
                 <option value="distributor">Distributor</option>
                 <option value="dealer">Dealer</option>
                 <option value="direct_farmer">Direct Farmer</option>
+                <option value="retailer">Retailer</option>
+                <option value="other">Other</option>
               </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label htmlFor="cust-email" className="mb-1 block text-sm font-medium text-slate-700">Email</label>
+              <input id="cust-email" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className="min-h-11 w-full rounded-lg border border-slate-300 px-3" />
             </div>
             <div className="sm:col-span-2">
               <label htmlFor="cust-addr" className="mb-1 block text-sm font-medium text-slate-700">Delivery Address</label>
