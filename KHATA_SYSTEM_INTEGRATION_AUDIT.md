@@ -414,3 +414,20 @@ Using a shared, clean reusable component (`frontend/src/components/khata/PartyKh
 - [x] Step 5 — Final Khata System Audit, E2E Verification, GL Fix & Master Documentation Sign-Off
 
 **Planned 5-Step Khata Implementation Status: COMPLETE.**
+
+---
+
+### 12.6 GitHub Synchronization Record (`COMPLETE`)
+
+- **Repository:** `https://github.com/asasa0x/feed-mill-erp-saas.git` (Branch: `main`)
+- **Primary Feature Commit:** `2873b32` — `feat: Supplier & Customer Khata system, VPS deployment readiness, strict registration & UI/UX polish` (`127` files uploaded: `15,639` insertions, `1,115` deletions; previous `origin/main`: `6a17add`).
+- **Pre-Push Security & Hygiene Checks:**
+  - Remote divergence before push: `0` ahead / `0` behind (`0 0`).
+  - Secret scan across `backend/app`, `backend/migrations`, `frontend/src`, `database/vps`, and `tools/vps`: **`0` hits**.
+  - `backend/.env.example` & `database/vps/00_create_runtime_role.sql`: verified placeholders only.
+  - `.gitignore` verified and hardened (`*.dump`, `*.sql.gz`, `*.bak` added alongside `.env`, `.env.*`, `*.pem`, `*.key`, `tools/pglite-server/.pgdata/`, `node_modules/`, `frontend/.next/`, `__pycache__/`, `.pytest_cache/`).
+  - `git diff --cached --check`: **`0` whitespace errors** (`STAGED_DIFF_CHECK_EXIT=0`).
+- **Strictly Excluded (Ignored & Untracked — Never Uploaded):**
+  - `backend/.env`, `tools/pglite-server/.pgdata/`, `tools/.dev-logs/`, `frontend/node_modules/`, `frontend/.next/`, `frontend/tsconfig.tsbuildinfo`, `tools/pglite-server/node_modules/`, `backend/.pytest_cache/`, and all `__pycache__/` directories.
+- **Database Preservation:** Zero database resets, drops, or migrations executed during GitHub sync.
+- **Synchronization Status:** Local `main` and `origin/main` are **fully synchronized** (followed by a single docs-only sync commit recording this section).
