@@ -37,7 +37,7 @@ This audit inspected the live connected database, all environment/deployment con
 
 | Environment | Actual Database | Storage Location | Active Now? | Stores Real Business Data? |
 |---|---|---|---|---|
-| **Development (Current Active)** | PGlite `0.6.1` (PostgreSQL 19.0 WASM) on `127.0.0.1:54329` | Local Windows disk: `tools/pglite-server/.pgdata` (`62.22 MB`) | **YES** (`backend/.env` points here) | **YES** (`3` organizations: *[REDACTED_TENANT_3]*, *[REDACTED_TENANT_1]*, *[REDACTED_TENANT_2]*, `8` users, `50` audit logs) |
+| **Development (Current Active)** | PGlite `0.6.1` (PostgreSQL 19.0 WASM) on `127.0.0.1:54329` | Local Windows disk: `tools/pglite-server/.pgdata` (`62.22 MB`) | **YES** (`backend/.env` points here) | **YES** (`3` user-registered tenant organizations [names redacted], `8` users, `50` audit logs) |
 | **Testing (`pytest` & `verify_e2e.py`)** | Disposable PGlite `0.6.1` on random ephemeral port | Ephemeral RAM (`PG_DATA_DIR=memory://`) | Spun up per test run & destroyed on exit | **NO** (disposable isolated test data only) |
 | **Staging** | None configured | N/A | **NO** | **NO** |
 | **Production** | Intended: Managed PostgreSQL (Supabase / Render per `render.yaml`) | **NOT PROVISIONED / NOT VERIFIED** | **NO** (`DATABASE_URL: sync: false` in `render.yaml`) | **NO** |

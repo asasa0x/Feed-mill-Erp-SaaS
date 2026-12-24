@@ -4,7 +4,7 @@ advance allocation, date-range brought-forward statements, PDF generation, and R
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
 
@@ -99,7 +99,7 @@ def _setup_org_env(client, org_name: str, email: str, *, seed_coa: bool = True) 
             "input_unit": "KG",
             "quantity": 2000,
             "unit_cost_per_kg": 80,
-            "opening_date": date.today().isoformat(),
+            "opening_date": datetime.now(timezone.utc).date().isoformat(),
             "reference_number": "OPEN-FG-K1",
         },
     )
@@ -141,7 +141,6 @@ def test_khata_full_lifecycle_gl_reconciliation_advances_auto_invoicing_and_isol
     env_a = _setup_org_env(client, "Khata Feeds Org A", "owner-a@khata-step2.feedmill.com", seed_coa=True)
     env_b = _setup_org_env(client, "Khata Feeds Org B", "owner-b@khata-step2.feedmill.com", seed_coa=True)
     h_a = env_a["headers"]
-    today = date.today()
 
     # 6. Purchase Receipt auto-invoicing (PO -> Approve -> Receive -> auto SupplierInvoice)
     po_r = client.post(
@@ -201,6 +200,7 @@ def test_khata_full_lifecycle_gl_reconciliation_advances_auto_invoicing_and_isol
         assert dup_sup["created"] is False and dup_sup["reason"] == "already_exists"
         sup_inv = dup_sup["invoice"]
         assert sup_inv is not None and sup_inv.status == "draft" and Decimal(sup_inv.total_amount) == Decimal("50000.0000")
+        today = sup_inv.invoice_date
         post_supplier_invoice(ctx_a, sup_inv)
         assert sup_inv.status == "unpaid"
 
@@ -421,7 +421,6 @@ def test_khata_missing_coa_never_blocks_receiving_or_dispatch(app, client):
     """11. Missing COA configuration must NEVER fail PO receiving or SO dispatch; creates safe draft invoice."""
     env = _setup_org_env(client, "No COA Feeds", "nocoa@khata-step2.feedmill.com", seed_coa=False)
     h = env["headers"]
-    today = date.today()
 
     # Receive PO without COA seeded -> MUST succeed (201) and create safe DRAFT invoice
     po_r = client.post(

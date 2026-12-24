@@ -341,8 +341,3 @@ Write-Host "  Backend  : http://127.0.0.1:${FlaskPort}/api/v1/health" -Foregroun
 Write-Host "  Database : ${PgHost}:${PgPort} (Persistent: $PgDataDir)" -ForegroundColor White
 Write-Host "  Logs     : $LogDir" -ForegroundColor DarkGray
 Write-Host "==========================================================" -ForegroundColor Green
-
-
-
-//server running command
-cd "<PROJECT_ROOT>"; powershell -ExecutionPolicy Bypass -File ".\tools\start_local_dev.ps1"
